@@ -1,0 +1,459 @@
+# DevLens
+
+A privacy-first debugging assistant. LangGraph orchestrates the debugging workflow,
+LangChain handles model interaction, FastAPI enforces API security, PostgreSQL + pgvector
+store only sanitized knowledge, and a deterministic Privacy Gateway runs before any content
+reaches an LLM.
+
+**Design rule:** LangGraph orchestrates the workflow but never controls or bypasses privacy enforcement.
+
+What a team gets:
+
+- **Import** chats (Slack, WhatsApp, JSON exports), logs and docs — redacted, reviewed, then indexed.
+- **Chat** with the project's knowledge: streamed answers, live progress steps, cited sources, follow-ups.
+- **Connectors**: Slack, GitHub, Jira, Sentry, Google Drive and local code folders stay in sync by themselves.
+- **Code awareness**: answers cite files and line numbers, and link errors to the code they point at.
+- **Debug**: root-cause reports where every claim must quote its evidence and be judged to support it,
+  streamed live: progress steps, then a draft as the model writes, then the verified report.
+- **Incidents**: "who did what, when" timelines built from chats and logs; editable; Markdown postmortem.
+- **Overview** per project, **weekly digest** emails, and **Insights** dashboards for usage, cost and quality.
+- **Teams**: invites, admin/member/viewer roles, audit log, profiles, 30-day sessions.
+
+## Layout
+
+```
+backend/app/
+├── main.py                 FastAPI app: migrations and checkpointer on startup
+├── worker.py               background worker (arq on Redis): jobs, hourly maintenance, connector syncs
+├── api/v1/
+│   ├── auth.py             sign-in, sessions, password reset, profile, email change, account deletion
+│   ├── projects.py         projects, members and roles, documents, audit log
+│   ├── invites.py          emailed invites: create, revoke, preview, accept
+│   ├── imports.py          Workflow A: upload → preview → confirm / discard
+│   ├── chat.py             project chatbot: conversations, streamed answers (SSE), regenerate
+│   ├── feedback.py         thumbs up/down on chat answers and debug reports
+│   ├── insights.py         usage & cost and quality dashboards, prices, budgets, CSV export
+│   ├── evals.py            saved test questions and evaluation runs
+│   ├── incidents.py        incident timelines: create, rebuild, edit/reorder events, Markdown export
+│   ├── overview.py         project overview, weekly digests, digest subscriptions
+│   ├── connectors.py       connect, test, sync and remove sources
+│   ├── oauth.py            "Connect with…" sign-in: start, provider callback, grant details
+│   ├── system.py           worker and model status for the UI banner
+│   └── debug.py            streamed debug runs (SSE), run history, run deletion
+├── auth/                   argon2 passwords, JWT access tokens, rotating refresh-token sessions
+├── projects/service.py     require_project_access (membership + owner checks)
+├── privacy/                Privacy Gateway: secrets, Presidio PII, chat participants, name hashes
+├── ai/
+│   ├── llm.py              ChatOllama + OllamaEmbeddings
+│   ├── prompts.py          analysis and claim-check prompts
+│   ├── schemas.py          DebuggingReport, ClaimJudgment (structured output)
+│   ├── graph.py            LangGraph workflow
+│   ├── usage.py            per-call token/latency recording (callback + usage_scope)
+│   └── checkpointing.py    Postgres checkpointer + retention sweep
+├── knowledge/
+│   ├── importer.py         parse chat exports, sanitize, chunk, embed
+│   └── retrieval.py        pgvector search plus exact matches for identifiers, project-scoped in SQL
+├── chat/service.py         retrieval, prompt, sentence-by-sentence sanitized streaming
+├── evals/service.py        runs test questions against a chosen model and scores them
+├── incidents/service.py    extracts verified timeline events chunk by chunk
+├── digests/service.py      weekly digest content, email rendering and scheduling
+├── debugging/service.py    persist sanitized run + audit event
+├── connectors/             slack, github, jira, sentry, gdrive, code (folders); sync engine; encrypted
+│                           tokens; oauth.py (provider sign-in) and tokens.py (refreshing them)
+├── core/                   config, Redis rate limiter, job queue, email, maintenance, safe errors
+└── db/                     SQLAlchemy models and async session
+backend/alembic/            schema migrations, applied automatically on startup
+frontend/src/               React + TypeScript UI (Vite)
+```
+
+## Roles
+
+| | Admin | Member | Viewer |
+|---|:-:|:-:|:-:|
+| Chat, debug, read knowledge and history | ✓ | ✓ | ✓ |
+| Import documents | ✓ | ✓ | |
+| Delete own documents and runs | ✓ | ✓ | runs |
+| Create and edit incidents, run evaluations | ✓ | ✓ | |
+| Delete anyone's documents, runs and incidents | ✓ | | |
+| Invite, remove members, change roles | ✓ | | |
+| Rename or delete project, audit log, digest preview | ✓ | | |
+
+Enforced in the API (`require_project_access(min_role=...)`); the UI only hides what the API
+would refuse. A project always keeps at least one admin. Anyone can leave a project.
+
+Invites are emailed links bound to the invited address, valid for `INVITE_TTL_DAYS`. Password
+reset links are single-use and valid for `PASSWORD_RESET_TTL_MINUTES`; a reset signs out every
+existing session. Only SHA-256 hashes of link tokens are stored. Without `SMTP_HOST`, emails
+are printed to the backend log so you can test locally.
+
+## Accounts
+
+Profile page (`/profile`): display name (shown to project members, never sent to a model),
+email change (a link to the new address confirms it; the old address is told), password change
+(signs out every other session), "sign out everywhere", weekly-digest opt-outs per project, and
+account deletion. Deletion removes projects where you're the only member and is refused while
+you're the last admin of a project others still use.
+
+## Project overview
+
+Each project lands on an Overview: chat questions and debug analyses per day, helpful-answer
+rate, open incidents, spend against budget, **knowledge gaps** (debug questions DevLens couldn't
+answer: what to import next), knowledge by type, the latest digest, and (admins) recent activity.
+
+## Incidents
+
+Pick the chats and logs that cover an incident; DevLens reads them chunk by chunk and extracts
+events (time as written, actor, type, one-line description, verbatim quote). An event is kept
+only if its quote is found in its chunk; the actor must appear there too, else the quoted line's
+speaker is used. Overlapping chunks are de-duplicated by quote, everything passes the Privacy
+Gateway, and a short summary is written last. People can add, edit, delete and reorder events
+(an edited event is never overwritten by a rebuild), resolve or reopen the incident, and copy
+or download a Markdown postmortem. Generation runs in the background with progress.
+
+## Weekly digests
+
+Every `DIGEST_WEEKDAY` from `DIGEST_HOUR` in `DIGEST_TIMEZONE`, each project gets a digest for
+the previous Monday–Sunday: new documents, questions, ratings, incidents opened and resolved,
+knowledge gaps, and **issues, decisions and open questions** the model finds in that week's
+imports (each must quote its source verbatim or it's dropped). Members receive it unless they
+opt out; quiet weeks are recorded but not emailed. A unique key per project and week means two
+workers can't send the same digest. Admins can email themselves a preview of the week so far.
+
+## Background worker
+
+Long jobs run in a separate worker process, queued in Redis with [arq](https://arq-docs.helpmanual.io/):
+incident timelines, digests, evaluations, connector syncs and emails, plus the hourly maintenance
+and the connector auto-sync schedule. Jobs survive API restarts and deploys, and a job that was
+running when the worker stopped is picked up again when it restarts. Start it next to the API:
+
+```bash
+cd backend && arq app.worker.WorkerSettings          # add --watch app while developing
+```
+
+If the worker isn't running, the app shows a banner and jobs wait in the queue. With SMTP unset,
+emails (reset and invite links) are printed in the **worker's** terminal. `WORKER_MAX_JOBS` (2)
+sets how many jobs run at once; they share one local model, so more mostly means slower.
+
+## Connectors
+
+Project admins connect sources on the **Connectors** tab; DevLens then syncs them every
+`CONNECTOR_SYNC_MINUTES` (60), or on "Sync now". Each sync fetches only what changed, sends it
+through the Privacy Gateway, and indexes it like an import (there's no review step: adding the
+connector is the admin's consent). Items whose text hasn't changed aren't redacted or embedded
+again; items deleted at the source are removed. Tokens are encrypted with `CONNECTOR_SECRET_KEY`
+(derived from `JWT_SECRET` when empty) and never returned by the API. People named in synced
+items (Slack speakers, issue assignees) are redacted and added to the project's name hashes.
+
+None of them needs a paid plan:
+
+| Source | What's synced | What you need (free) |
+|---|---|---|
+| Slack | Channel messages and threads, one document per channel per day (first sync: last `SLACK_BACKFILL_DAYS`) | A Slack app with a bot token (`xoxb-`), scopes `channels:history channels:read groups:history groups:read users:read`, invited to each channel. The free plan only keeps 90 days of history. |
+| GitHub | Issues, PRs and comments; commits of the last 30 days; the code at the branch head | A fine-grained personal access token, read-only Contents, Issues, Pull requests, Metadata |
+| Jira Cloud | Issues matching a JQL query, with description and comments | Site URL, account email, API token (free plan: up to 10 users) |
+| Sentry | Unresolved issues of the last 14 days with the latest event's stack trace | Auth token with `project:read event:read`, org and project slugs (free Developer plan works) |
+| Google Drive | Docs, Sheets, Slides and text files in a shared folder | A Google Cloud service account (no billing), Drive API enabled, folder shared with its email |
+| Code folder | Code files in a folder on the DevLens server, plus its git log | The folder must be under `CODE_ROOTS` (empty turns this connector off) |
+
+Step-by-step setup for each is shown in the app when you add one.
+
+### Connect buttons (sign in instead of pasting tokens)
+
+GitHub, Slack, Jira and Google Drive can also be connected with a **Connect with…** button:
+the admin signs in on the provider's own page, approves read-only access, and comes back to
+pick channels, a repository, a Jira site or a folder. DevLens never sees their password, and
+access can be revoked from the provider at any time. Pasting a token still works ("Use a token
+instead"), and Sentry stays token-only (its sign-in needs a Sentry-approved public integration).
+
+Each button appears once its provider's app is registered and its keys are in `.env`. That's
+done **once per DevLens install**; after that every admin just clicks. All four are free.
+Every provider returns to `<base>/api/v1/oauth/<provider>/callback`, where `<base>` is
+`OAUTH_REDIRECT_BASE`, or `FRONTEND_URL` when that's empty. Below, `<base>` is
+`http://localhost:5173` for local development.
+
+**GitHub** (a GitHub App: access limited to the repositories chosen at install, tokens that
+expire after an hour):
+1. github.com → Settings → Developer settings → GitHub Apps → **New GitHub App** (or an
+   organization's settings, to own it there).
+2. Callback URL **and** Setup URL: `<base>/api/v1/oauth/github/callback`; tick "Redirect on update".
+   Leave "Request user authorization (OAuth) during installation" off. Webhook: untick Active.
+3. Repository permissions, all **Read-only**: Contents, Issues, Pull requests, Metadata.
+4. Create it, then: generate a client secret, and generate a private key (a `.pem` file; keep it
+   outside the repository).
+5. `.env`: `GITHUB_APP_SLUG` (the name in the app's URL, github.com/apps/<slug>), `GITHUB_APP_ID`,
+   `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY_PATH=/path/to/key.pem`.
+   For other accounts' repositories, set "Where can this GitHub App be installed?" to Any account.
+
+**Slack:**
+1. api.slack.com/apps → Create New App → From scratch.
+2. OAuth & Permissions → Redirect URLs: `<base>/api/v1/oauth/slack/callback`. Slack only accepts
+   **https** here: for local testing, run a tunnel (e.g. `cloudflared tunnel --url http://localhost:5173`)
+   and set `OAUTH_REDIRECT_BASE` to its https address. People still use DevLens at `FRONTEND_URL`.
+3. Bot Token Scopes: `channels:history channels:read groups:history groups:read users:read`.
+4. Basic Information → App Credentials → `.env`: `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`. To let
+   other workspaces connect, turn on Manage Distribution → public distribution.
+
+**Jira Cloud** (Atlassian OAuth 2.0; tokens refresh automatically):
+1. developer.atlassian.com/console/myapps → Create → OAuth 2.0 integration.
+2. Permissions → Jira API → Add, then Configure: scopes `read:jira-work` and `read:jira-user`.
+3. Authorization → OAuth 2.0 (3LO) → Callback URL: `<base>/api/v1/oauth/jira/callback`.
+4. Settings → `.env`: `ATLASSIAN_CLIENT_ID`, `ATLASSIAN_CLIENT_SECRET`. For other organizations'
+   sites, enable sharing under Distribution.
+
+**Google Drive:**
+1. console.cloud.google.com → create a project → APIs & Services → enable the **Google Drive API**.
+2. OAuth consent screen: Internal (a Google Workspace organization: no review) or External; add
+   the scope `.../auth/drive.readonly`. External apps left in "Testing" only work for listed test
+   users and their sign-ins expire after 7 days, so **publish** the app (unreviewed apps show a
+   warning screen and allow up to 100 users; more needs Google's review of this restricted scope).
+3. Credentials → Create OAuth client ID → Web application → Authorized redirect URI:
+   `<base>/api/v1/oauth/gdrive/callback`.
+4. `.env`: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`.
+
+Restart the backend and worker after editing `.env`. The flow, for reference: the API stores a
+one-time state (who, which project) in Redis and sends the browser to the provider; the
+provider returns a code to the callback, which exchanges it server-side; the tokens wait,
+encrypted, as a 30-minute "grant" only that admin can use in that project, while they pick
+what to sync; creating the connector stores them encrypted with it. Expiring tokens (GitHub,
+Jira, Google) are renewed at each sync, and Jira's rotating refresh tokens are saved even when
+a sync fails.
+
+## Code awareness
+
+Code from GitHub or a code folder is indexed file by file: generated, vendored, binary and
+credentials files are skipped (`.gitignore` is respected for folders), at most `CODE_MAX_FILES`
+files of up to `CODE_MAX_FILE_BYTES` each. Code is redacted with the pattern detectors (secrets,
+emails, phone numbers) but not the NER model, which mostly flags identifiers. Chunks are cut on
+whole lines, preferably before top-level definitions, and start with `File: path (lines a-b)`,
+so answers cite files and lines, and GitHub citations link to the exact commit.
+Search adds exact matches for identifiers in the question (`get_pool_size`, `app/db.py`,
+`OPS-123`, anything in backticks) to the vector search, so names that embeddings blur still hit.
+Sentry stack traces carry file paths and line numbers, so errors and the code they point at
+are retrieved together.
+
+## Models and speed
+
+On a CPU, how long the model takes to **read** the prompt dominates the wait. Measured on this
+project's development laptop (i5-1245U, no GPU):
+
+| Model | Reads | Writes | A debug run |
+|---|---|---|---|
+| `qwen2.5:3b` | ~23 tokens/s | ~7 tokens/s | 2–4 minutes |
+| `qwen2.5:7b` | ~10 tokens/s | ~3.4 tokens/s | 5–9 minutes (times out at 300 s) |
+
+So a larger context window makes answers slower here, not better. `EVIDENCE_TOKEN_BUDGET` (3000)
+caps the evidence in one prompt whatever `OLLAMA_NUM_CTX` allows; the Debug screen shows how
+many tokens the model is reading and streams a draft as soon as it starts writing. Options:
+
+- **CPU only:** `OLLAMA_MODEL=qwen2.5:3b`; plug the laptop in and use the Performance power mode.
+- **For code:** `qwen2.5-coder:3b` / `qwen2.5-coder:7b` know code better at the same speed.
+- **A GPU** (any 8 GB+ card) runs a 7B model 10–30x faster; then raise `OLLAMA_NUM_CTX` to
+  16384–32768 (Qwen 2.5 supports 32K) and `EVIDENCE_TOKEN_BUDGET` to match.
+- **Ollama cloud models** (`ollama signin`, then e.g. `OLLAMA_MODEL=gpt-oss:120b-cloud`) are far
+  faster and have large windows, but redacted questions and evidence leave the machine; the app
+  shows a banner while one is in use.
+
+## Project chat
+
+Conversational Q&A over the project's knowledge, private to each user. Each answer retrieves
+evidence (using the previous question too, so follow-ups work), cites it as `[1]`, `[2]`, and
+streams back over server-sent events:
+
+| Event | Data |
+|---|---|
+| `status` | `{step, state, detail}`: steps `privacy`, `search`, `read`, `write`, `cite`, each `active` then `done` |
+| `user_message` | the stored, redacted question and how many items were redacted |
+| `token` | the next sanitized piece of the answer |
+| `done` | message id, citations, follow-up `suggestions`, `elapsed_ms` |
+| `error` | a safe message; details go to the server log only |
+
+The answer is released sentence by sentence after each sentence passes the Privacy Gateway,
+so unsanitized model output never reaches the client or the database; the UI animates the
+text as it arrives. The model ends each answer with a `FOLLOW_UPS:` line, which the server
+strips from the answer and returns as `suggestions` (with fallbacks if the model skips it).
+`POST …/conversations/{id}/regenerate` replaces the last answer; the UI also offers Copy,
+Explain simpler, Next steps, and Stop. Unlike Debug reports, chat answers are not claim-verified: use Debug when you
+need evidence-checked root causes.
+
+## Sessions
+
+Sign-in returns a 15-minute access token and sets a 30-day refresh token in an HttpOnly,
+SameSite=Strict cookie scoped to `/api/v1/auth`. The frontend renews access tokens through
+`POST /auth/refresh` when a request gets 401, and new tabs restore the session the same way.
+Refresh tokens rotate on every use; presenting an already-rotated token (outside a 30-second
+grace window for concurrent tabs) revokes the whole sign-in. `POST /auth/logout` revokes it,
+and a password reset revokes every session. Set `COOKIE_SECURE=true` behind HTTPS.
+
+## Insights
+
+Top-level dashboards (`/insights`) with one filter row: date range, projects, feature, model
+and person. Filters live in the URL.
+
+- **Usage & cost**: requests, tokens, cost, response time (avg and p95) and failure rate with
+  deltas against the previous period; daily usage by feature (click a day for its calls);
+  breakdowns by feature, model, project and person (click to filter); monthly budgets; the
+  individual calls (metadata only); CSV export.
+- **Quality**: helpful-answer rate over time, reasons for thumbs-down, recent thumbs-down
+  with links back to the answer, and evaluation runs.
+
+Every model call is recorded in `model_usage` (tokens, latency, status, feature, model, user,
+project; never content) by a LangChain callback on the chat model; `usage_scope()` tags calls
+with their project, user and feature. Embedding tokens are estimated (Ollama doesn't report them).
+Cost = tokens × each project's admin-set price per 1K tokens, at current prices; local models
+default to $0, so setting a hosted model's price shows what the same usage would cost there.
+Budgets (cost and/or tokens per month) email the project's admins once at 80% and once at 100%.
+
+Visibility: members see project totals; names in per-person breakdowns appear only for projects
+the viewer administers, otherwise they collapse into "Other members". Chat text in the
+thumbs-down list is shown only to its author; feedback comments are visible to project admins.
+
+**Evaluations**: members save test questions with what a good answer must contain (keywords,
+optionally a document it must cite). A run re-asks every question against a chosen Ollama model
+and scores each answer deterministically: cited a source, contains every keyword, cites the
+expected document. Runs record the prompt version (a hash of the chat prompt) so results from
+different prompts aren't compared blindly.
+
+## Chat import (Workflow A)
+
+```
+upload (.txt .md .log, or JSON chat export, ≤ 1 MB)
+  → parse → Privacy Gateway (secrets + PII) → stored sanitized preview + redaction counts
+  → user reviews → confirm: chunk + embed into documents/chunks
+                 → discard: deleted
+```
+
+The raw upload is never written anywhere. Unconfirmed previews are visible only to the
+uploader and are deleted after `IMPORT_PREVIEW_TTL_HOURS`.
+
+Participant names are also kept as keyed hashes (HMAC of each name and its parts, never the
+names) in `project_name_hashes` once an import is confirmed, so text typed later in that project
+— chat and debug questions, incident titles and events, feedback comments, test questions — is
+checked against them too: a lowercase "bob" in an incident note becomes `<PERSON>`. Short names
+can be recovered from a hash by trying a list of names, so this is a redaction safeguard, not a
+secret store.
+
+Chat participants are redacted by name, not left to the NER model, which misses many
+non-English names and mislabels romanized Hindi words. Senders are read from WhatsApp text
+exports (iOS and Android formats) and JSON exports, plus `@Mentions`; each person becomes a
+stable `<PERSON_1>`, `<PERSON_2>`, … everywhere their full name, first name or surname appears.
+Lowercase PERSON/LOCATION guesses from the NER model are ignored.
+
+## Debug workflow (Workflow B)
+
+```
+FastAPI auth → project access → rate limit → Privacy Gateway
+  → sanitize_input (invariant check)
+  → retrieve_evidence → analyze_issue (LLM) → verify_findings → verify_claims (LLM)
+  → route_result:
+       supported              → persist_result → response
+       insufficient, retry ok → retrieve_evidence (the next-best passages not read yet)
+       retry exhausted        → insufficient_evidence → persist_result
+       model error            → model_failure → persist_result
+```
+
+Vector search always returns the nearest passages, even for a question the project knows
+nothing about. So before calling the model, `analyze_issue` checks that the evidence covers the
+question: if a question names at least two specific terms and fewer than a third appear in the
+evidence, it ends as `insufficient_evidence` without a model call (seconds instead of minutes,
+and no confident answer about the wrong problem).
+
+The app calls `POST /projects/{id}/debug/stream`, which streams server-sent events: `run`, a
+`status` event as each step starts and ends, `draft` events (the summary and causes so far,
+redacted, marked unverified) while the model writes, then `done` with the verified report.
+The run continues on the server if the browser disconnects, and lands in Debug history.
+`POST /projects/{id}/debug` still returns the whole report in one response.
+
+Model output is run through the Privacy Gateway inside `analyze_issue`, before it enters graph
+state. `verify_findings` drops any root cause whose excerpts aren't verbatim quotes (ignoring
+case, whitespace and surrounding quote marks; at least 8 characters) of the retrieved evidence.
+A quote that is verbatim but cited to the wrong passage, which small models do often, is
+pointed at the passage that contains it. `verify_claims` then asks the model whether the cited
+evidence supports each claim as an answer to the question asked: unsupported causes are dropped, and causes it couldn't
+check are kept but flagged `claim_check: "unchecked"`.
+
+### Checkpoints and retention
+
+Each run's id is its LangGraph thread id. Checkpoints hold the sanitized question, evidence and
+model output, so:
+
+- a run's checkpoints are deleted as soon as it finishes;
+- deleting a run (`DELETE /projects/{id}/debug-runs/{run_id}`) deletes its checkpoints;
+- if the graph crashes, the run is marked `error` and its checkpoints are kept for diagnosis
+  until an hourly sweep removes them after `CHECKPOINT_RETENTION_HOURS`. The same sweep marks
+  runs stuck in `running` as `abandoned` and deletes expired import previews.
+
+## Setup
+
+Needs Python 3.12, PostgreSQL 16+ with pgvector, Redis, Ollama and Node 18+.
+
+```bash
+# One-time database setup (needs superuser for the extension)
+sudo -u postgres psql -c "CREATE USER devlens WITH PASSWORD 'devlens';" \
+  -c "CREATE DATABASE devlens OWNER devlens;"
+sudo -u postgres psql -d devlens -c "CREATE EXTENSION vector;"
+# or: docker compose up -d   (Postgres 16 + pgvector)
+
+sudo apt install redis-server     # rate limiting and the job queue; requests get 503 while Redis is down
+
+ollama pull qwen2.5:3b            # or qwen2.5:7b with a GPU; see "Models and speed"
+ollama pull nomic-embed-text
+
+cd backend
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+python -m spacy download en_core_web_lg     # Presidio's default NLP model
+cp .env.example .env                        # then set JWT_SECRET (command is in the file)
+
+pytest
+uvicorn app.main:app --reload --no-access-log   # applies migrations on startup
+arq app.worker.WorkerSettings --watch app       # in a second terminal: background jobs
+
+cd ../frontend
+npm install
+npm run dev                                 # http://localhost:5173, proxies /api to :8000
+```
+
+Set `DEVLENS_API_URL` to point the frontend dev server at a backend on another address.
+On CPU-only machines a debug run can take several minutes: raise `MODEL_TIMEOUT_SECONDS`
+if runs end with status `error`, or use a smaller model (`OLLAMA_MODEL=qwen2.5:3b`).
+`OLLAMA_NUM_CTX` sets the model's context window; retrieved evidence is trimmed to fit it.
+Weekly digests go out on `DIGEST_WEEKDAY` (0 = Monday) at `DIGEST_HOUR` in `DIGEST_TIMEZONE`.
+To send real invite, reset and digest emails, set `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD` and
+`SMTP_FROM` in `.env` (for Gmail, use an app password); `FRONTEND_URL` must be the address
+people open DevLens at.
+Keep `watchfiles` installed: without it `--reload` polls every file in `.venv` and pins a CPU core.
+
+### Schema changes
+
+Edit `app/db/models.py`, then from `backend/` run
+`alembic revision --autogenerate -m "describe change"`, review the generated file, and restart.
+LangGraph's checkpoint tables are created by the checkpointer itself, not by Alembic.
+
+## Implementation order
+
+1. ~~Privacy service, tested independently~~ (secret detection tested; add PII fixtures)
+2. ~~PostgreSQL models, sanitized retrieval, Alembic migrations~~
+3. ~~LangChain + Ollama~~
+4. ~~LangGraph nodes and conditional edges~~
+5. ~~FastAPI endpoint, real authentication~~
+6. ~~React upload / review / debug UI~~
+7. ~~Postgres checkpointer, distributed rate limiting, claim-level verification~~
+8. ~~Phase 1: usage & cost and quality dashboards, feedback, evaluations, refresh tokens~~
+9. ~~Phase 2: incident timelines, project overview, weekly digests; profiles~~
+10. ~~Phase 3a: Redis job queue, streamed debug runs, connectors, code awareness~~
+11. Security tests and broader evaluation sets
+
+## Still to build
+
+- **Phase 3b:** Google/Microsoft sign-in to DevLens itself; creating GitHub/Jira issues from
+  answers; PDF and Office files from Drive; Jira Server/Data Center; Sentry sign-in.
+- **Resuming interrupted runs** from their checkpoints (they are kept, but nothing resumes them).
+- **Encrypted checkpoints** (LangGraph's `EncryptedSerializer`) as defense in depth.
+- **PII fixtures and evaluation metrics:** names of people who are neither senders nor
+  @mentioned still depend on the NER model, which is why the import preview asks the user to
+  review before confirming. Pseudonyms are per import. Name hashes exist only for chats
+  imported since they were added; older imports would need re-importing to contribute them.
+- **Small-model quality:** on a 3B model, timeline events are sometimes mislabelled (a genuine
+  quote under the wrong event type); people can fix them in place.
+- **Workflow A as a LangGraph graph**, only if it needs retries, large-file processing, or
+  durable approval pauses.

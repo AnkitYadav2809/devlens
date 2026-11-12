@@ -1,0 +1,60 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from app.ai.checkpointing import open_checkpointer
+from app.ai.graph import build_debug_graph
+from app.api.v1.auth import router as auth_router
+from app.api.v1.chat import router as chat_router
+from app.api.v1.connectors import router as connectors_router
+from app.api.v1.debug import router as debug_router
+from app.api.v1.evals import router as evals_router
+from app.api.v1.feedback import router as feedback_router
+from app.api.v1.imports import router as imports_router
+from app.api.v1.incidents import router as incidents_router
+from app.api.v1.insights import router as insights_router
+from app.api.v1.overview import router as overview_router
+from app.api.v1.invites import router as invites_router
+from app.api.v1.oauth import router as oauth_router
+from app.api.v1.projects import router as projects_router
+from app.api.v1.system import router as system_router
+from app.core import jobs
+from app.core.errors import register_error_handlers
+from app.core.rate_limit import get_redis
+from app.db.session import run_migrations
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await run_migrations()
+    async with open_checkpointer() as checkpointer:
+        app.state.checkpointer = checkpointer
+        app.state.debug_graph = build_debug_graph(checkpointer)
+        try:
+            yield
+        finally:
+            await jobs.close()
+            await get_redis().aclose()
+
+
+app = FastAPI(title="DevLens", lifespan=lifespan)
+register_error_handlers(app)
+app.include_router(auth_router, prefix="/api/v1")
+app.include_router(projects_router, prefix="/api/v1")
+app.include_router(imports_router, prefix="/api/v1")
+app.include_router(debug_router, prefix="/api/v1")
+app.include_router(invites_router, prefix="/api/v1")
+app.include_router(chat_router, prefix="/api/v1")
+app.include_router(feedback_router, prefix="/api/v1")
+app.include_router(insights_router, prefix="/api/v1")
+app.include_router(evals_router, prefix="/api/v1")
+app.include_router(incidents_router, prefix="/api/v1")
+app.include_router(overview_router, prefix="/api/v1")
+app.include_router(connectors_router, prefix="/api/v1")
+app.include_router(system_router, prefix="/api/v1")
+app.include_router(oauth_router, prefix="/api/v1")
+
+
+@app.get("/health")
+async def health():
+    return {"status": "ok"}

@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+.pytest_cache/
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Large binaries
+*.deb

@@ -1,0 +1,781 @@
+// Typed client for the DevLens API. Every response here is already sanitized server-side.
+
+export type Role = "admin" | "member" | "viewer";
+
+const ROLE_RANK: Record<Role, number> = { viewer: 0, member: 1, admin: 2 };
+export const atLeast = (role: Role, min: Role) => ROLE_RANK[role] >= ROLE_RANK[min];
+
+export interface Project {
+  id: string;
+  name: string;
+  role: Role;
+  created_at: string;
+}
+
+export interface Member {
+  user_id: string;
+  email: string;
+  display_name?: string | null;
+  role: Role;
+}
+
+export interface MyProject {
+  id: string;
+  name: string;
+  role: Role;
+  digest: boolean;
+}
+
+export type EventType =
+  | "report"
+  | "investigation"
+  | "change"
+  | "deploy"
+  | "fix"
+  | "decision"
+  | "resolution"
+  | "communication"
+  | "other";
+
+export interface IncidentEvent {
+  id: string;
+  position: number;
+  time_text: string | null;
+  occurred_at: string | null;
+  actor: string | null;
+  event_type: EventType;
+  description: string;
+  document_id: string | null;
+  excerpt: string | null;
+  source: "model" | "manual";
+}
+
+export interface Incident {
+  id: string;
+  title: string;
+  status: "open" | "resolved";
+  severity: "low" | "medium" | "high" | "critical" | null;
+  summary: string | null;
+  document_ids: string[];
+  generation_status: "idle" | "running" | "done" | "error";
+  progress: number;
+  total: number;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  resolved_at: string | null;
+  event_count: number;
+}
+
+export interface DigestItem {
+  text: string;
+  excerpt: string;
+  document_id: string;
+  title: string;
+}
+
+export interface Digest {
+  id: string;
+  kind: "weekly" | "preview";
+  period_start: string;
+  period_end: string;
+  status: "generating" | "ready" | "error";
+  sent_count: number;
+  created_at: string;
+  content: {
+    project_name?: string;
+    new_documents?: { id: string; title: string; source_type: string }[];
+    questions?: number;
+    debug_runs?: number;
+    unanswered?: number;
+    knowledge_gaps?: string[];
+    feedback?: { up: number; down: number };
+    incidents?: { opened: string[]; resolved: string[]; open: number };
+    issues?: DigestItem[];
+    decisions?: DigestItem[];
+    open_questions?: DigestItem[];
+    quiet?: boolean;
+  };
+}
+
+export interface Overview {
+  range: { start: string; end: string };
+  role: Role;
+  current: { questions: number; debug_runs: number; up: number; down: number; helpful_rate: number | null };
+  previous: { questions: number; debug_runs: number; up: number; down: number; helpful_rate: number | null };
+  daily: { date: string; chat: number; debug: number }[];
+  knowledge: { documents: number; chunks: number; last_import: string | null; by_type: { source_type: string; count: number }[] };
+  incidents: {
+    open: number;
+    items: { id: string; title: string; severity: string | null; events: number; generation_status: string; updated_at: string }[];
+  };
+  gaps: { count: number; uncited_chat_answers: number; items: { run_id: string; question: string; created_at: string }[] };
+  budget: { month_tokens: number; month_cost: number; budget_usd: number | null; token_budget: number | null };
+  activity: { action: string; user: string; created_at: string }[];
+  digest: {
+    subscribed: boolean;
+    schedule: { weekday: number; hour: number; timezone: string };
+    latest: Digest | null;
+  };
+}
+
+export interface DocumentSummary {
+  id: string;
+  title: string;
+  source_type: string;
+  chunk_count: number;
+  created_by: string | null;
+  created_at: string;
+  connector_id?: string | null;
+  url?: string | null;
+}
+
+export interface Invite {
+  id: string;
+  email: string;
+  role: Role;
+  expires_at: string;
+}
+
+export interface InvitePreview {
+  project_name: string;
+  email: string;
+  role: Role;
+  invited_by: string | null;
+  account_exists: boolean;
+}
+
+export interface AuditEvent {
+  action: string;
+  user_id: string;
+  user_email: string | null;
+  details: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface Conversation {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Citation {
+  n: number;
+  document_id: string;
+  chunk_id: string;
+  title: string;
+  excerpt: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  citations: Citation[];
+  suggestions: string[];
+  feedback?: Feedback;
+  created_at: string;
+}
+
+export type ChatStep = "privacy" | "search" | "read" | "write" | "cite";
+
+export interface ImportPreview {
+  id: string;
+  title: string;
+  source_type: string;
+  sanitized_content: string;
+  findings: Record<string, number>;
+  expires_at: string;
+}
+
+export interface EvidenceReference {
+  document_id: string;
+  chunk_id: string;
+  excerpt: string;
+}
+
+export interface RootCause {
+  cause: string;
+  confidence: number;
+  explanation: string;
+  evidence: EvidenceReference[];
+  claim_check?: "supported" | "unchecked";
+}
+
+export interface DebuggingReport {
+  summary: string;
+  likely_causes: RootCause[];
+  suggested_fixes: string[];
+  verification_steps: string[];
+  limitations: string[];
+}
+
+export type RunStatus = "running" | "supported" | "insufficient_evidence" | "error" | "abandoned";
+
+export interface DebugResult {
+  run_id: string;
+  status: RunStatus;
+  report: DebuggingReport | null;
+}
+
+export interface DebugRun extends DebugResult {
+  question: string;
+  user_id: string;
+  feedback?: Feedback;
+  created_at: string;
+}
+
+export type Feedback = { rating: 1 | -1; reason: FeedbackReason | null } | null;
+export type FeedbackReason = "wrong" | "not_grounded" | "incomplete" | "privacy" | "other";
+
+export interface UsageRow {
+  key: string;
+  label?: string;
+  requests: number;
+  tokens: number;
+  cost: number;
+  avg_latency_ms: number;
+}
+
+export interface UsageTotals {
+  requests: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  tokens: number;
+  cost: number;
+  avg_latency_ms: number | null;
+  p95_latency_ms: number | null;
+  error_rate: number;
+}
+
+export interface Budget {
+  project_id: string;
+  name: string;
+  admin: boolean;
+  month_tokens: number;
+  month_cost: number;
+  budget_usd: number | null;
+  token_budget: number | null;
+}
+
+export interface InsightProject {
+  id: string;
+  name: string;
+  admin: boolean;
+}
+
+export interface UsageInsights {
+  range: { start: string; end: string; previous_start: string; previous_end: string };
+  totals: UsageTotals;
+  previous: UsageTotals;
+  daily: { date: string; feature: string; requests: number; tokens: number; cost: number }[];
+  by_feature: UsageRow[];
+  by_model: UsageRow[];
+  by_project: UsageRow[];
+  by_user: UsageRow[];
+  budgets: Budget[];
+  projects: InsightProject[];
+  options: { models: string[]; features: string[]; users: { id: string; label: string }[] };
+}
+
+export interface UsageRequest {
+  time: string;
+  project: string;
+  user: string;
+  feature: string;
+  model: string;
+  prompt_tokens: number;
+  completion_tokens: number;
+  latency_ms: number;
+  status: string;
+  estimated: boolean;
+  cost: number;
+}
+
+export interface NegativeFeedback {
+  id: string;
+  project_id: string;
+  project: string;
+  target_type: "chat_message" | "debug_run";
+  target_id: string;
+  reason: FeedbackReason | "unspecified" | null;
+  comment: string | null;
+  user: string;
+  created_at: string;
+  excerpt: string | null;
+  conversation_id: string | null;
+}
+
+export interface QualityInsights {
+  range: { start: string; end: string };
+  totals: { up: number; down: number; ratings: number; up_rate: number | null };
+  previous: { up: number; down: number; up_rate: number | null };
+  daily: { date: string; up: number; down: number; up_rate: number | null }[];
+  by_target: { target_type: string; up: number; down: number; up_rate: number | null }[];
+  reasons: { reason: string; count: number }[];
+  recent_negative: NegativeFeedback[];
+  projects: InsightProject[];
+}
+
+export interface ModelPrice {
+  model: string;
+  input_per_1k: number;
+  output_per_1k: number;
+  used: boolean;
+}
+
+export interface EvalQuestion {
+  id: string;
+  question: string;
+  expected_keywords: string[];
+  expected_document_id: string | null;
+  created_at: string;
+}
+
+export interface EvalRun {
+  id: string;
+  model: string;
+  prompt_version: string;
+  status: "running" | "done" | "error";
+  total: number;
+  completed: number;
+  passed: number;
+  avg_score: number | null;
+  avg_latency_ms: number | null;
+  total_tokens: number;
+  created_at: string;
+  finished_at: string | null;
+}
+
+export interface EvalResult {
+  id: string;
+  question: string;
+  answer: string;
+  citations: Citation[];
+  checks: { cited: boolean; keywords: Record<string, boolean>; expected_document: boolean | null };
+  score: number;
+  passed: boolean;
+  latency_ms: number;
+  tokens: number;
+}
+
+export interface InsightFilters {
+  project_ids?: string[];
+  start: string;
+  end: string;
+  feature?: string;
+  model?: string;
+  user_id?: string;
+}
+
+function query(params: Record<string, string | string[] | undefined>): string {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (Array.isArray(v)) {
+      if (v.length) q.set(k, v.join(","));
+    } else if (v) q.set(k, v);
+  }
+  q.set("tz", Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+  return q.toString();
+}
+
+const filterParams = (f: InsightFilters) => ({ ...f, project_ids: f.project_ids });
+
+export interface User {
+  id: string;
+  email: string;
+  display_name?: string | null;
+  created_at?: string | null;
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+const TOKEN_KEY = "devlens.token";
+// Not a secret: only says a refresh cookie may exist, so signed-out visits skip a pointless 401.
+const SESSION_HINT = "devlens.session";
+
+export const sessionHint = {
+  get: () => {
+    try {
+      return localStorage.getItem(SESSION_HINT) === "1";
+    } catch {
+      return true;
+    }
+  },
+  set: (on: boolean) => {
+    try {
+      if (on) localStorage.setItem(SESSION_HINT, "1");
+      else localStorage.removeItem(SESSION_HINT);
+    } catch {
+      // Storage blocked: refresh is simply always attempted.
+    }
+  },
+};
+
+// sessionStorage: survives a reload but not closing the tab, which limits how long a stolen token is useful.
+export const tokenStore = {
+  get: (): string | null => {
+    try {
+      return sessionStorage.getItem(TOKEN_KEY);
+    } catch {
+      return null;
+    }
+  },
+  set: (token: string | null) => {
+    try {
+      if (token) sessionStorage.setItem(TOKEN_KEY, token);
+      else sessionStorage.removeItem(TOKEN_KEY);
+    } catch {
+      // Storage blocked: the session just won't survive a reload.
+    }
+  },
+};
+
+let onUnauthorized: () => void = () => {};
+export function setUnauthorizedHandler(handler: () => void) {
+  onUnauthorized = handler;
+}
+
+// One refresh at a time: parallel 401s all wait on the same request.
+let refreshing: Promise<boolean> | null = null;
+
+/** Trade the HttpOnly refresh cookie for a new access token. False when the session is over. */
+export function refreshSession(): Promise<boolean> {
+  refreshing ??= fetch("/api/v1/auth/refresh", { method: "POST", credentials: "same-origin" })
+    .then(async (res) => {
+      if (!res.ok) return false;
+      tokenStore.set((await res.json()).access_token);
+      return true;
+    })
+    .catch(() => false)
+    .finally(() => {
+      refreshing = null;
+    });
+  return refreshing;
+}
+
+async function send(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
+  let payload: BodyInit | undefined;
+  const baseHeaders: Record<string, string> = {};
+  if (body instanceof FormData) {
+    payload = body;
+  } else if (body !== undefined) {
+    baseHeaders["Content-Type"] = "application/json";
+    payload = JSON.stringify(body);
+  }
+
+  const attempt = () => {
+    const token = tokenStore.get();
+    const headers = token ? { ...baseHeaders, Authorization: `Bearer ${token}` } : baseHeaders;
+    return fetch(`/api/v1${path}`, { method, headers, body: payload, signal });
+  };
+
+  let res = await attempt();
+  // Access tokens are short-lived; renew once and retry before treating this as signed out.
+  if (res.status === 401 && tokenStore.get() && !path.startsWith("/auth/")) {
+    if (await refreshSession()) res = await attempt();
+    else onUnauthorized();
+  }
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new ApiError(res.status, describeError(res.status, data));
+  }
+  return res;
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await send(method, path, body);
+  return res.status === 204 || res.status === 202 ? (undefined as T) : res.json();
+}
+
+export type ChatEvent =
+  | { event: "status"; data: { step: ChatStep; state: "active" | "done"; detail: string | null } }
+  | { event: "user_message"; data: { id: string; content: string; redactions: number } }
+  | { event: "token"; data: { text: string } }
+  | {
+      event: "done";
+      data: { id: string; citations: Citation[]; suggestions: string[]; elapsed_ms: number };
+    }
+  | { event: "error"; data: { detail: string } };
+
+export type DebugStep = "search" | "analyze" | "quotes" | "claims";
+
+export interface DebugDraft {
+  summary: string;
+  likely_causes: { cause: string; explanation: string }[];
+}
+
+export type DebugEvent =
+  | { event: "run"; data: { run_id: string; question: string; redactions: number } }
+  | { event: "status"; data: { step: DebugStep; state: "active" | "done"; detail: string | null } }
+  | { event: "draft"; data: DebugDraft }
+  | { event: "done"; data: DebugResult & { elapsed_ms: number } }
+  | { event: "error"; data: { detail: string } };
+
+export type ConnectorKind = "slack" | "github" | "jira" | "sentry" | "gdrive" | "code";
+
+export interface Connector {
+  id: string;
+  kind: ConnectorKind;
+  name: string;
+  config: Record<string, unknown>;
+  auto_sync: boolean;
+  status: "idle" | "queued" | "syncing" | "ok" | "error";
+  progress: string | null;
+  last_error: string | null;
+  last_synced_at: string | null;
+  documents: number;
+  secret_fields: string[];
+  auth: "oauth" | "token" | "none";
+  created_at: string;
+}
+
+export interface ConnectorKinds {
+  kinds: Record<ConnectorKind, { label: string; secret_fields: string[] }>;
+  code_roots: string[];
+  /** Sources with a "Connect with…" button on this server. */
+  oauth: Partial<Record<ConnectorKind, boolean>>;
+  sync_minutes: number;
+}
+
+export interface OAuthGrant {
+  provider: ConnectorKind;
+  account: string;
+  /** The config field the options fill in (channels, repo, cloud_id, folder). */
+  field: string;
+  multiple: boolean;
+  options: { value: string; label: string; config?: Record<string, string> }[];
+  install_url?: string;
+}
+
+export interface SystemStatus {
+  worker: boolean;
+  model: {
+    name: string;
+    remote: boolean;
+    num_ctx: number;
+    reachable: boolean;
+    context_length: number | null;
+    parameters: string | null;
+  };
+}
+
+// EventSource can't POST or send an Authorization header, so read the SSE stream by hand.
+async function* streamEvents<E>(path: string, body: unknown, signal?: AbortSignal): AsyncGenerator<E> {
+  const res = await send("POST", path, body, signal);
+  const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buffer += value;
+    let end;
+    while ((end = buffer.indexOf("\n\n")) !== -1) {
+      const block = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      const event = block.match(/^event: (.*)$/m)?.[1];
+      const data = block.match(/^data: (.*)$/m)?.[1];
+      if (event && data) yield { event, data: JSON.parse(data) } as E;
+    }
+  }
+}
+
+function describeError(status: number, data: { detail?: unknown; fields?: string[] } | null): string {
+  if (status === 422 && data?.fields?.length) return `Check these fields: ${data.fields.join(", ")}`;
+  if (typeof data?.detail === "string") return data.detail;
+  if (status === 429) return "Too many requests. Wait a minute and try again.";
+  return `Request failed (${status})`;
+}
+
+interface TokenResponse {
+  access_token: string;
+}
+
+export const api = {
+  register: (email: string, password: string) =>
+    request<TokenResponse>("POST", "/auth/register", { email, password }),
+  login: (email: string, password: string) => request<TokenResponse>("POST", "/auth/login", { email, password }),
+  me: () => request<User>("GET", "/auth/me"),
+  logout: () => fetch("/api/v1/auth/logout", { method: "POST", credentials: "same-origin" }).catch(() => {}),
+  updateProfile: (display_name: string | null) => request<User>("PATCH", "/auth/me", { display_name }),
+  changePassword: (current_password: string, new_password: string) =>
+    request<TokenResponse>("POST", "/auth/change-password", { current_password, new_password }),
+  changeEmail: (new_email: string, password: string) =>
+    request<void>("POST", "/auth/change-email", { new_email, password }),
+  confirmEmail: (token: string) => request<User>("POST", "/auth/confirm-email", { token }),
+  logoutAll: () => request<void>("POST", "/auth/logout-all"),
+  myProjects: () => request<MyProject[]>("GET", "/auth/me/projects"),
+  deleteAccount: (password: string) => request<void>("DELETE", "/auth/me", { password }),
+
+  overview: (projectId: string, start: string, end: string) =>
+    request<Overview>("GET", `/projects/${projectId}/overview?${query({ start, end })}`),
+  digests: (projectId: string) => request<Digest[]>("GET", `/projects/${projectId}/digests`),
+  digest: (projectId: string, id: string) => request<Digest>("GET", `/projects/${projectId}/digests/${id}`),
+  previewDigest: (projectId: string) => request<Digest>("POST", `/projects/${projectId}/digests/preview`),
+  setDigest: (projectId: string, enabled: boolean) =>
+    request<{ subscribed: boolean }>("PUT", `/projects/${projectId}/digest-subscription`, { enabled }),
+
+  incidents: (projectId: string, status?: "open" | "resolved") =>
+    request<Incident[]>("GET", `/projects/${projectId}/incidents${status ? `?status=${status}` : ""}`),
+  incident: (projectId: string, id: string) =>
+    request<Incident & { events: IncidentEvent[] }>("GET", `/projects/${projectId}/incidents/${id}`),
+  createIncident: (projectId: string, title: string, document_ids: string[], severity: Incident["severity"]) =>
+    request<Incident>("POST", `/projects/${projectId}/incidents`, { title, document_ids, severity }),
+  updateIncident: (
+    projectId: string,
+    id: string,
+    patch: Partial<Pick<Incident, "title" | "status" | "severity" | "summary">>,
+  ) => request<Incident>("PATCH", `/projects/${projectId}/incidents/${id}`, patch),
+  deleteIncident: (projectId: string, id: string) => request<void>("DELETE", `/projects/${projectId}/incidents/${id}`),
+  regenerateIncident: (projectId: string, id: string, document_ids?: string[]) =>
+    request<Incident>("POST", `/projects/${projectId}/incidents/${id}/regenerate`, { document_ids }),
+  addIncidentEvent: (projectId: string, id: string, e: Pick<IncidentEvent, "time_text" | "actor" | "event_type" | "description">) =>
+    request<IncidentEvent>("POST", `/projects/${projectId}/incidents/${id}/events`, e),
+  editIncidentEvent: (
+    projectId: string,
+    id: string,
+    eventId: string,
+    e: Pick<IncidentEvent, "time_text" | "actor" | "event_type" | "description">,
+  ) => request<IncidentEvent>("PATCH", `/projects/${projectId}/incidents/${id}/events/${eventId}`, e),
+  deleteIncidentEvent: (projectId: string, id: string, eventId: string) =>
+    request<void>("DELETE", `/projects/${projectId}/incidents/${id}/events/${eventId}`),
+  reorderIncidentEvents: (projectId: string, id: string, event_ids: string[]) =>
+    request<void>("POST", `/projects/${projectId}/incidents/${id}/events/reorder`, { event_ids }),
+  incidentMarkdown: async (projectId: string, id: string) =>
+    (await send("GET", `/projects/${projectId}/incidents/${id}/export.md`)).text(),
+  forgotPassword: (email: string) => request<void>("POST", "/auth/forgot-password", { email }),
+  resetPassword: (token: string, password: string) =>
+    request<TokenResponse>("POST", "/auth/reset-password", { token, password }),
+
+  listProjects: () => request<Project[]>("GET", "/projects"),
+  createProject: (name: string) => request<Project>("POST", "/projects", { name }),
+  renameProject: (projectId: string, name: string) => request<Project>("PATCH", `/projects/${projectId}`, { name }),
+  deleteProject: (projectId: string) => request<void>("DELETE", `/projects/${projectId}`),
+  listAudit: (projectId: string) => request<AuditEvent[]>("GET", `/projects/${projectId}/audit`),
+
+  listMembers: (projectId: string) => request<Member[]>("GET", `/projects/${projectId}/members`),
+  changeRole: (projectId: string, userId: string, role: Role) =>
+    request<Member>("PATCH", `/projects/${projectId}/members/${userId}`, { role }),
+  removeMember: (projectId: string, userId: string) =>
+    request<void>("DELETE", `/projects/${projectId}/members/${userId}`),
+
+  listInvites: (projectId: string) => request<Invite[]>("GET", `/projects/${projectId}/invites`),
+  invite: (projectId: string, email: string, role: Role) =>
+    request<Invite>("POST", `/projects/${projectId}/invites`, { email, role }),
+  revokeInvite: (projectId: string, inviteId: string) =>
+    request<void>("DELETE", `/projects/${projectId}/invites/${inviteId}`),
+  previewInvite: (token: string) => request<InvitePreview>("GET", `/invites/${token}`),
+  acceptInvite: (token: string) => request<{ project_id: string }>("POST", `/invites/${token}/accept`),
+
+  listConversations: (projectId: string) =>
+    request<Conversation[]>("GET", `/projects/${projectId}/conversations`),
+  createConversation: (projectId: string) =>
+    request<Conversation>("POST", `/projects/${projectId}/conversations`),
+  getConversation: (projectId: string, conversationId: string) =>
+    request<Conversation & { messages: ChatMessage[] }>(
+      "GET",
+      `/projects/${projectId}/conversations/${conversationId}`,
+    ),
+  deleteConversation: (projectId: string, conversationId: string) =>
+    request<void>("DELETE", `/projects/${projectId}/conversations/${conversationId}`),
+  rate: (projectId: string, targetType: "chat_message" | "debug_run", targetId: string, rating: -1 | 0 | 1,
+    reason?: FeedbackReason, comment?: string) =>
+    request<Feedback>("PUT", `/projects/${projectId}/feedback`, {
+      target_type: targetType, target_id: targetId, rating, reason, comment,
+    }),
+
+  usage: (f: InsightFilters) => request<UsageInsights>("GET", `/insights/usage?${query(filterParams(f))}`),
+  usageRequests: (f: InsightFilters, day?: string) =>
+    request<UsageRequest[]>("GET", `/insights/usage/requests?${query({ ...filterParams(f), day })}`),
+  usageCsv: async (f: InsightFilters) => (await send("GET", `/insights/usage/export.csv?${query(filterParams(f))}`)).blob(),
+  quality: (f: InsightFilters) => request<QualityInsights>("GET", `/insights/quality?${query(filterParams(f))}`),
+  models: () => request<{ default: string; chat: string[]; embedding: string[] }>("GET", "/insights/models"),
+  prices: (projectId: string) => request<ModelPrice[]>("GET", `/projects/${projectId}/model-prices`),
+  setPrices: (projectId: string, prices: Omit<ModelPrice, "used">[]) =>
+    request<ModelPrice[]>("PUT", `/projects/${projectId}/model-prices`, prices),
+  setBudget: (projectId: string, monthly_budget_usd: number | null, monthly_token_budget: number | null) =>
+    request<unknown>("PATCH", `/projects/${projectId}/budget`, { monthly_budget_usd, monthly_token_budget }),
+
+  evalQuestions: (projectId: string) => request<EvalQuestion[]>("GET", `/projects/${projectId}/eval/questions`),
+  addEvalQuestion: (projectId: string, question: string, expected_keywords: string[], expected_document_id: string | null) =>
+    request<EvalQuestion>("POST", `/projects/${projectId}/eval/questions`, {
+      question, expected_keywords, expected_document_id,
+    }),
+  deleteEvalQuestion: (projectId: string, id: string) =>
+    request<void>("DELETE", `/projects/${projectId}/eval/questions/${id}`),
+  evalRuns: (projectId: string) => request<EvalRun[]>("GET", `/projects/${projectId}/eval/runs`),
+  startEvalRun: (projectId: string, model: string) =>
+    request<EvalRun>("POST", `/projects/${projectId}/eval/runs`, { model }),
+  evalRun: (projectId: string, runId: string) =>
+    request<EvalRun & { results: EvalResult[] }>("GET", `/projects/${projectId}/eval/runs/${runId}`),
+
+  sendMessage: (projectId: string, conversationId: string, content: string, signal?: AbortSignal) =>
+    streamEvents<ChatEvent>(`/projects/${projectId}/conversations/${conversationId}/messages`, { content }, signal),
+  regenerate: (projectId: string, conversationId: string, signal?: AbortSignal) =>
+    streamEvents<ChatEvent>(`/projects/${projectId}/conversations/${conversationId}/regenerate`, undefined, signal),
+
+  listDocuments: (projectId: string) => request<DocumentSummary[]>("GET", `/projects/${projectId}/documents`),
+  deleteDocument: (projectId: string, documentId: string) =>
+    request<void>("DELETE", `/projects/${projectId}/documents/${documentId}`),
+
+  uploadImport: (projectId: string, file: File, title: string, sourceType: string) => {
+    const form = new FormData();
+    form.append("file", file);
+    if (title) form.append("title", title);
+    if (sourceType) form.append("source_type", sourceType);
+    return request<ImportPreview>("POST", `/projects/${projectId}/imports`, form);
+  },
+  listImports: (projectId: string) => request<ImportPreview[]>("GET", `/projects/${projectId}/imports`),
+  confirmImport: (projectId: string, importId: string) =>
+    request<{ document_id: string; chunk_count: number }>("POST", `/projects/${projectId}/imports/${importId}/confirm`),
+  discardImport: (projectId: string, importId: string) =>
+    request<void>("DELETE", `/projects/${projectId}/imports/${importId}`),
+
+  debugStream: (projectId: string, question: string, signal?: AbortSignal) =>
+    streamEvents<DebugEvent>(`/projects/${projectId}/debug/stream`, { question }, signal),
+
+  systemStatus: () => request<SystemStatus>("GET", "/system/status"),
+
+  connectorKinds: (projectId: string) => request<ConnectorKinds>("GET", `/projects/${projectId}/connector-kinds`),
+  connectors: (projectId: string) => request<Connector[]>("GET", `/projects/${projectId}/connectors`),
+  createConnector: (
+    projectId: string,
+    body: {
+      kind: ConnectorKind;
+      name: string;
+      config: Record<string, unknown>;
+      secret: Record<string, string>;
+      auto_sync: boolean;
+      grant_id?: string;
+    },
+  ) => request<Connector>("POST", `/projects/${projectId}/connectors`, body),
+  updateConnector: (
+    projectId: string,
+    id: string,
+    patch: {
+      name?: string;
+      config?: Record<string, unknown>;
+      secret?: Record<string, string>;
+      auto_sync?: boolean;
+      grant_id?: string;
+    },
+  ) => request<Connector>("PATCH", `/projects/${projectId}/connectors/${id}`, patch),
+  testConnector: (projectId: string, id: string) =>
+    request<{ message: string }>("POST", `/projects/${projectId}/connectors/${id}/test`),
+  syncConnector: (projectId: string, id: string) =>
+    request<Connector>("POST", `/projects/${projectId}/connectors/${id}/sync`),
+  deleteConnector: (projectId: string, id: string) =>
+    request<void>("DELETE", `/projects/${projectId}/connectors/${id}`),
+  oauthStart: (projectId: string, provider: ConnectorKind) =>
+    request<{ url: string }>("POST", `/projects/${projectId}/oauth/${provider}/start`),
+  oauthGrant: (projectId: string, grantId: string) =>
+    request<OAuthGrant>("GET", `/projects/${projectId}/oauth/grants/${grantId}`),
+  listRuns: (projectId: string) => request<DebugRun[]>("GET", `/projects/${projectId}/debug-runs`),
+  deleteRun: (projectId: string, runId: string) =>
+    request<void>("DELETE", `/projects/${projectId}/debug-runs/${runId}`),
+};

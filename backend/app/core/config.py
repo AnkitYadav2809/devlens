@@ -1,0 +1,96 @@
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    DATABASE_URL: str = "postgresql+psycopg://devlens:devlens@localhost:5432/devlens"
+    REDIS_URL: str = "redis://localhost:6379/0"
+
+    OLLAMA_BASE_URL: str = "http://localhost:11434"
+    OLLAMA_MODEL: str = "qwen2.5:7b"
+    OLLAMA_EMBED_MODEL: str = "nomic-embed-text"
+    EMBEDDING_DIM: int = 768
+    # Ollama defaults to a 4096-token window and silently cuts off the start of longer
+    # prompts (the instructions), so set it explicitly. Larger windows use more RAM.
+    OLLAMA_NUM_CTX: int = 8192
+    # Most evidence put in one prompt, in tokens, whatever the window allows. On a CPU the model
+    # reads roughly 10-25 tokens a second, so this bounds the wait; raise it with a GPU.
+    EVIDENCE_TOKEN_BUDGET: int = 3000
+    MODEL_TIMEOUT_SECONDS: float = 120
+    # Jobs the worker runs at once. They share one local model, so more mostly means slower.
+    WORKER_MAX_JOBS: int = 2
+
+    RATE_LIMIT_PER_MINUTE: int = 10
+    LOGIN_RATE_LIMIT_PER_MINUTE: int = 5
+
+    # No default: a guessable signing key would let anyone mint tokens.
+    JWT_SECRET: str = Field(min_length=32)
+    # Short-lived: sessions continue through the refresh token, which can be revoked.
+    ACCESS_TOKEN_TTL_MINUTES: int = 15
+    # Sliding: each refresh issues a new token valid this long.
+    REFRESH_TOKEN_TTL_DAYS: int = 30
+    # Two tabs refreshing at once both present the same token; that isn't theft.
+    REFRESH_REUSE_GRACE_SECONDS: int = 30
+    # Send the refresh cookie over HTTPS only. Turn on in any deployment that isn't localhost.
+    COOKIE_SECURE: bool = False
+
+    # spaCy refuses texts over 1,000,000 characters, so keep uploads under that.
+    IMPORT_MAX_BYTES: int = Field(default=1_000_000, le=1_000_000)
+    IMPORT_PREVIEW_TTL_HOURS: int = 24
+    CHECKPOINT_RETENTION_HOURS: int = 24
+
+    # Links in emails point here.
+    FRONTEND_URL: str = "http://localhost:5173"
+    PASSWORD_RESET_TTL_MINUTES: int = 30
+    INVITE_TTL_DAYS: int = 7
+    # Leave SMTP_HOST empty in development: emails are then written to the server log instead.
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USERNAME: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM: str = "DevLens <no-reply@localhost>"
+    SMTP_STARTTLS: bool = True
+
+    # Connectors. Tokens are encrypted with this key; when empty it's derived from JWT_SECRET,
+    # so rotating JWT_SECRET then means re-entering every connector's token.
+    CONNECTOR_SECRET_KEY: str = ""
+    # Connectors with auto-sync on are synced this often.
+    CONNECTOR_SYNC_MINUTES: int = Field(default=60, ge=15)
+    # How far back the first Slack sync reads.
+    SLACK_BACKFILL_DAYS: int = Field(default=30, ge=1, le=365)
+    # Folders on this server that "Code folder" connectors may read, separated by commas.
+    # Empty disables them: anyone who can create a connector could otherwise read any file here.
+    CODE_ROOTS: str = ""
+    # Code indexing limits: files per repository, and the largest file read.
+    CODE_MAX_FILES: int = 3000
+    CODE_MAX_FILE_BYTES: int = 200_000
+
+    # "Connect with…" sign-in for connectors. Each provider's button appears once its app is set
+    # up here (see README → Connect buttons). Pasting a token works either way.
+    # Providers send people back to {OAUTH_REDIRECT_BASE}/api/v1/oauth/<provider>/callback; it
+    # defaults to FRONTEND_URL. Slack only accepts https, so use a tunnel for local testing.
+    OAUTH_REDIRECT_BASE: str = ""
+    # A GitHub App: its URL name (github.com/apps/<slug>), id, OAuth client and private key file.
+    GITHUB_APP_SLUG: str = ""
+    GITHUB_APP_ID: str = ""
+    GITHUB_APP_CLIENT_ID: str = ""
+    GITHUB_APP_CLIENT_SECRET: str = ""
+    GITHUB_APP_PRIVATE_KEY_PATH: str = ""
+    SLACK_CLIENT_ID: str = ""
+    SLACK_CLIENT_SECRET: str = ""
+    # An Atlassian OAuth 2.0 (3LO) app with Jira read scopes.
+    ATLASSIAN_CLIENT_ID: str = ""
+    ATLASSIAN_CLIENT_SECRET: str = ""
+    # A Google Cloud OAuth client (Web application) with the Drive API enabled.
+    GOOGLE_CLIENT_ID: str = ""
+    GOOGLE_CLIENT_SECRET: str = ""
+
+    # Weekly digest: sent on this weekday (0 = Monday) from this hour, in this time zone.
+    DIGEST_WEEKDAY: int = Field(default=0, ge=0, le=6)
+    DIGEST_HOUR: int = Field(default=9, ge=0, le=23)
+    DIGEST_TIMEZONE: str = "UTC"
+
+
+settings = Settings()

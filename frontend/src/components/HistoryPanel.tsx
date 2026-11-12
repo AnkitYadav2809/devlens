@@ -1,0 +1,70 @@
+import { ChevronDown, ChevronRight, History, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+
+import { api, type DebugRun, type DocumentSummary, type Role } from "../api";
+import { useAuth } from "../auth";
+import Redacted from "./Redacted";
+import Report from "./Report";
+import { Alert, EmptyState } from "./ui";
+
+export default function HistoryPanel({ projectId, role }: { projectId: string; role: Role }) {
+  const { user } = useAuth();
+  const [runs, setRuns] = useState<DebugRun[] | null>(null);
+  const [documents, setDocuments] = useState<DocumentSummary[]>([]);
+  const [open, setOpen] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.listRuns(projectId).then(setRuns, (e) => setError(e.message));
+    api.listDocuments(projectId).then(setDocuments, () => {});
+  }, [projectId]);
+
+  const remove = async (run: DebugRun) => {
+    if (!window.confirm("Delete this run and its stored results?")) return;
+    try {
+      await api.deleteRun(projectId, run.run_id);
+      setRuns((rs) => rs?.filter((r) => r.run_id !== run.run_id) ?? null);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  if (error) return <Alert kind="error">{error}</Alert>;
+  if (runs === null) return <p className="muted">Loading…</p>;
+  if (runs.length === 0)
+    return (
+      <EmptyState icon={History} title="No debug runs yet">
+        <p>Analyses from the Debug page are kept here for the whole team.</p>
+      </EmptyState>
+    );
+
+  return (
+    <ul className="list">
+      {runs.map((run) => {
+        const expanded = open === run.run_id;
+        return (
+          <li key={run.run_id} className="card">
+            <div className="row">
+              <button
+                className="link left grow"
+                aria-expanded={expanded}
+                onClick={() => setOpen(expanded ? null : run.run_id)}
+              >
+                {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                <Redacted text={run.question.length > 140 ? run.question.slice(0, 140) + "…" : run.question} />
+              </button>
+              <span className={`badge status-${run.status}`}>{run.status.replace("_", " ")}</span>
+              <span className="muted small nowrap">{new Date(run.created_at).toLocaleString()}</span>
+              {(run.user_id === user?.id || role === "admin") && (
+                <button className="icon-btn danger" aria-label="Delete run" onClick={() => remove(run)}>
+                  <Trash2 size={16} />
+                </button>
+              )}
+            </div>
+            {expanded && <Report result={run} documents={documents} projectId={projectId} feedback={run.feedback} />}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
