@@ -1,4 +1,5 @@
 import {
+  BookOpenCheck,
   Bug,
   LayoutDashboard,
   Siren,
@@ -25,6 +26,7 @@ import IncidentsPanel from "../components/IncidentsPanel";
 import KnowledgePanel from "../components/KnowledgePanel";
 import MembersPanel from "../components/MembersPanel";
 import OverviewPanel from "../components/OverviewPanel";
+import PostmortemsPanel from "../components/PostmortemsPanel";
 import SettingsPanel from "../components/SettingsPanel";
 import TopBar from "../components/TopBar";
 import { PageHeader } from "../components/ui";
@@ -48,9 +50,11 @@ const TABS: Tab[] = [
   { path: "import", label: "Import", icon: Upload, minRole: "member", group: "Workspace",
     description: "Add chats, logs and documents. Everything is redacted before it's stored." },
   { path: "connectors", label: "Connectors", icon: Plug, minRole: "viewer", group: "Workspace",
-    description: "Keep this project in sync with Slack, GitHub, Jira, Sentry, Google Drive and your code." },
+    description: "Keep this project in sync with Slack, GitHub, Jira, Google Drive and your code." },
   { path: "incidents", label: "Incidents", icon: Siren, minRole: "viewer", group: "Workspace",
     description: "Who did what, when: timelines built from the incident's chats and logs." },
+  { path: "postmortems", label: "Postmortems", icon: BookOpenCheck, minRole: "viewer", group: "Workspace",
+    description: "What broke, why, and the fix: suggested whenever someone hits a similar problem." },
   { path: "knowledge", label: "Knowledge", icon: Database, minRole: "viewer", group: "Workspace",
     description: "Documents this project's answers are drawn from." },
   { path: "history", label: "Debug history", icon: History, minRole: "viewer", group: "Workspace",
@@ -162,6 +166,7 @@ export default function ProjectPage() {
             <Route path="debug" element={page(tab("debug"), <DebugPanel projectId={projectId} role={role} />)} />
             <Route path="connectors" element={page(tab("connectors"), <ConnectorsPanel projectId={projectId} role={role} />)} />
             <Route path="incidents/:incidentId?" element={page(tab("incidents"), <IncidentsPanel projectId={projectId} role={role} />)} />
+            <Route path="postmortems/:postmortemId?" element={page(tab("postmortems"), <PostmortemsPanel projectId={projectId} role={role} />)} />
             {atLeast(role, "member") && (
               <Route path="import" element={page(tab("import"), <ImportPanel projectId={projectId} />)} />
             )}

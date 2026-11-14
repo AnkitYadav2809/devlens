@@ -1,22 +1,22 @@
 import {
-  AlertOctagon,
   CheckCircle2,
-  LogIn,
-  FolderCode,
-  GitBranch,
-  HardDrive,
-  ListTodo,
+  Clock,
+  ExternalLink,
+  FileText,
+  KeyRound,
   Loader2,
-  MessagesSquare,
+  LogIn,
   Pencil,
+  Rocket,
   Plug,
   PlugZap,
   Plus,
   RefreshCw,
+  ShieldCheck,
   Trash2,
-  type LucideIcon,
+  Unplug,
 } from "lucide-react";
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import {
@@ -28,7 +28,11 @@ import {
   type OAuthGrant,
   type Role,
 } from "../api";
-import { pendingSignIn, signIn, type SignInResult } from "../oauth";
+import { openSignIn, SignInCancelled, type SignInHandle, type SignInResult } from "../oauth";
+import { RepoCi, useCi } from "./CiStatus";
+import { Dialog, DialogHeader } from "./Dialog";
+import FolderPicker from "./FolderPicker";
+import { LogoPlate } from "./SourceLogo";
 import { Alert, EmptyState } from "./ui";
 
 interface Field {
@@ -42,10 +46,11 @@ interface Field {
   checkbox?: boolean;
   /** Typed as comma-separated text, stored as a list. */
   list?: boolean;
+  /** A folder on the server, picked by browsing. */
+  browse?: boolean;
 }
 
 interface KindInfo {
-  icon: LucideIcon;
   blurb: string;
   fields: Field[];
   setup: ReactNode;
@@ -53,7 +58,6 @@ interface KindInfo {
 
 const KINDS: Record<ConnectorKind, KindInfo> = {
   slack: {
-    icon: MessagesSquare,
     blurb: "Channel messages and threads, one document per channel per day.",
     fields: [
       { key: "channels", label: "Channels", placeholder: "#incidents, #backend", list: true },
@@ -67,17 +71,17 @@ const KINDS: Record<ConnectorKind, KindInfo> = {
         </li>
         <li>
           OAuth &amp; Permissions → Bot Token Scopes: add <code>channels:history</code>, <code>channels:read</code>,{" "}
-          <code>groups:history</code>, <code>groups:read</code>, <code>users:read</code>.
+          <code>channels:join</code>, <code>groups:history</code>, <code>groups:read</code>, <code>users:read</code>.
         </li>
         <li>Install to Workspace, then copy the Bot User OAuth Token (starts with xoxb-).</li>
         <li>
-          In each channel, type <code>/invite @YourAppName</code>.
+          DevLens joins the public channels you list by itself. For private channels, type{" "}
+          <code>/invite @YourAppName</code> in each.
         </li>
       </ol>
     ),
   },
   github: {
-    icon: GitBranch,
     blurb: "Issues, pull requests and comments, recent commits, and the code itself.",
     fields: [
       { key: "repo", label: "Repository", placeholder: "owner/name" },
@@ -97,14 +101,13 @@ const KINDS: Record<ConnectorKind, KindInfo> = {
         <li>Repository access: Only select repositories → pick this repository.</li>
         <li>
           Permissions (all Read-only): <code>Contents</code>, <code>Issues</code>, <code>Pull requests</code>,{" "}
-          <code>Metadata</code>.
+          <code>Metadata</code>, and for the CI/CD view <code>Actions</code> and <code>Deployments</code>.
         </li>
         <li>For an organization's repository, an org owner may need to approve the token.</li>
       </ol>
     ),
   },
   jira: {
-    icon: ListTodo,
     blurb: "Issues matching a JQL query, with their descriptions and comments.",
     fields: [
       { key: "site", label: "Jira site", placeholder: "https://your-team.atlassian.net" },
@@ -125,31 +128,8 @@ const KINDS: Record<ConnectorKind, KindInfo> = {
       </ol>
     ),
   },
-  sentry: {
-    icon: AlertOctagon,
-    blurb: "Unresolved errors from the last 14 days, with the stack trace of the latest event.",
-    fields: [
-      { key: "org", label: "Organization slug", placeholder: "my-company" },
-      { key: "projects", label: "Project slugs", placeholder: "backend, web", list: true },
-      { key: "base_url", label: "Sentry URL", placeholder: "https://sentry.io", optional: true, hint: "Only for EU (https://de.sentry.io) or self-hosted Sentry." },
-      { key: "token", label: "Auth token", placeholder: "sntrys_…", secret: true },
-    ],
-    setup: (
-      <ol>
-        <li>
-          Sentry → Settings → <strong>Auth Tokens</strong> (or Developer Settings → Custom Integrations → Internal
-          Integration).
-        </li>
-        <li>
-          Give it the <code>project:read</code> and <code>event:read</code> scopes.
-        </li>
-        <li>The slugs are in your Sentry URLs: sentry.io/organizations/<em>org</em>/projects/<em>project</em>/.</li>
-      </ol>
-    ),
-  },
   gdrive: {
-    icon: HardDrive,
-    blurb: "Google Docs, Sheets, Slides and text files in one shared folder.",
+    blurb: "Google Docs, Sheets and Slides, PDFs, Word, Excel and PowerPoint files, and text files in one shared folder.",
     fields: [
       { key: "folder", label: "Folder link", placeholder: "https://drive.google.com/drive/folders/…" },
       { key: "service_account_json", label: "Service account key (JSON)", secret: true, multiline: true, placeholder: '{"type": "service_account", …}' },
@@ -169,9 +149,8 @@ const KINDS: Record<ConnectorKind, KindInfo> = {
     ),
   },
   code: {
-    icon: FolderCode,
     blurb: "A code folder on the DevLens server, read in place. Nothing leaves the machine.",
-    fields: [{ key: "path", label: "Folder path", placeholder: "/home/you/projects/my-app" }],
+    fields: [{ key: "path", label: "Folder", browse: true }],
     setup: (
       <ol>
         <li>Clone or keep the repository on the machine running DevLens.</li>
@@ -260,6 +239,36 @@ function OptionPicker({
   );
 }
 
+/** The CI/CD view for one GitHub connector. */
+function CiDialog({ projectId, connector, onClose }: { projectId: string; connector: Connector; onClose: () => void }) {
+  const { data, error, loading, reload } = useCi(projectId);
+  const status = data?.find((s) => s.connector_id === connector.id);
+  return (
+    <Dialog label={`CI/CD for ${connector.name}`} onClose={onClose}>
+      <DialogHeader
+        title="CI/CD"
+        subtitle={`${String(connector.config.repo ?? connector.name)} · GitHub Actions runs and deployments`}
+        kind="github"
+        onClose={onClose}
+      />
+      {error && <Alert kind="error">{error}</Alert>}
+      {!data && !error && (
+        <p className="muted row">
+          <Loader2 size={15} className="spin" /> Loading…
+        </p>
+      )}
+      {data && !status && <Alert kind="notice">This connector isn't connected to GitHub right now.</Alert>}
+      {status && <RepoCi status={status} />}
+      <div className="dialog-footer">
+        <span className="hint">Read-only. Synced runs and deploys also become knowledge, so Debug can cite them.</span>
+        <button type="button" className="secondary" onClick={reload} disabled={loading}>
+          <RefreshCw size={15} className={loading ? "spin" : undefined} /> Refresh
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
 function ConnectorForm({
   projectId,
   kinds,
@@ -285,28 +294,39 @@ function ConnectorForm({
   });
   // Extra settings that come with a picked option (a Jira site's URL).
   const [extra, setExtra] = useState<Record<string, string>>({});
-  const [autoSync, setAutoSync] = useState(existing?.auto_sync ?? true);
+  // Reconnecting turns syncing back on; Disconnect had switched it off.
+  const [autoSync, setAutoSync] = useState(
+    existing && !(existing.auth === "none" && existing.kind !== "code") ? existing.auto_sync : true,
+  );
   const [mode, setMode] = useState<"oauth" | "token">(existing?.auth === "token" ? "token" : "oauth");
-  const grantId = returned?.grant;
+  const [grantId, setGrantId] = useState<string | undefined>(returned?.grant);
   const [grant, setGrant] = useState<OAuthGrant | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(returned?.error ?? null);
+  // The provider's sign-in popup, while it's open.
+  const [waiting, setWaiting] = useState<SignInHandle | null>(null);
+  const waitingRef = useRef<SignInHandle | null>(null);
+  waitingRef.current = waiting;
+  useEffect(() => () => waitingRef.current?.cancel(), []);
+  const disconnected = existing?.auth === "none" && existing.kind !== "code";
+  // The name the folder picker last filled in, so picking again can update it.
+  const lastAutoName = useRef<string | null>(null);
 
   useEffect(() => {
+    setGrant(null);
     if (grantId) api.oauthGrant(projectId, grantId).then(setGrant, (e) => setError(e.message));
   }, [projectId, grantId]);
 
   if (!kind)
     return (
-      <div className="card stack">
-        <h2>Connect a source</h2>
-        <p className="hint">
-          Everything synced passes the Privacy Gateway before it's stored. There's no review step, so pick channels and
-          folders you're happy for this project to search.
-        </p>
+      <Dialog label="Connect a source" onClose={onCancel}>
+        <DialogHeader
+          title="Connect a source"
+          subtitle="Everything synced passes the Privacy Gateway before it's stored. There's no review step, so pick channels and folders you're happy for this project to search."
+          onClose={onCancel}
+        />
         <div className="kind-grid">
           {(Object.keys(KINDS) as ConnectorKind[]).map((k) => {
-            const Icon = KINDS[k].icon;
             const disabled = k === "code" && kinds.code_roots.length === 0;
             return (
               <button
@@ -319,22 +339,24 @@ function ConnectorForm({
                   setName(kinds.kinds[k].label);
                 }}
               >
-                <Icon size={20} />
+                <span className="kind-tile-head">
+                  <LogoPlate kind={k} />
+                  {kinds.oauth[k] && (
+                    <span className="kind-chip">
+                      <LogIn size={12} /> Sign in
+                    </span>
+                  )}
+                  {k === "code" && !disabled && <span className="kind-chip">Local</span>}
+                </span>
                 <strong>{kinds.kinds[k].label}</strong>
                 <span className="hint">
                   {disabled ? "Turned off: set CODE_ROOTS in the backend .env." : KINDS[k].blurb}
-                  {kinds.oauth[k] && " Sign in to connect."}
                 </span>
               </button>
             );
           })}
         </div>
-        <div>
-          <button type="button" className="secondary" onClick={onCancel}>
-            Cancel
-          </button>
-        </div>
-      </div>
+      </Dialog>
     );
 
   const info = KINDS[kind];
@@ -344,24 +366,38 @@ function ConnectorForm({
   const signedIn = Boolean(grant) || existing?.auth === "oauth";
   const showFields = !oauth || signedIn;
 
-  const startSignIn = async () => {
-    setBusy(true);
+  /** Opens the provider's page in a popup; the form stays here and fills in when it reports back. */
+  const startSignIn = (url?: string) => {
     setError(null);
-    try {
-      await signIn({ projectId, kind, name: name || label, connectorId: existing?.id });
-    } catch (err) {
-      setError((err as Error).message);
-      setBusy(false);
-    }
+    waiting?.cancel();
+    const handle = openSignIn(
+      { projectId, kind, name: name || label, connectorId: existing?.id },
+      url ? async () => url : async () => (await api.oauthStart(projectId, kind)).url,
+    );
+    setWaiting(handle);
+    handle.result
+      .then(
+        (r) => {
+          if (r.error) setError(r.error);
+          else if (r.grant) setGrantId(r.grant);
+        },
+        (err: Error) => {
+          if (!(err instanceof SignInCancelled)) setError(err.message);
+        },
+      )
+      .finally(() => setWaiting((w) => (w === handle ? null : w)));
   };
 
-  const installGitHubApp = () => {
-    pendingSignIn.set({ projectId, kind, name: name || label, connectorId: existing?.id });
-    window.location.assign(grant!.install_url!);
-  };
+  // Installing the GitHub App happens in the popup too; GitHub then signs in again by itself.
+  const installGitHubApp = () => startSignIn(grant!.install_url!);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    const unpicked = info.fields.find((f) => f.browse && !f.optional && !String(values[f.key] ?? "").trim());
+    if (unpicked) {
+      setError("Choose a folder first.");
+      return;
+    }
     setBusy(true);
     setError(null);
     const config: Record<string, unknown> = {};
@@ -392,165 +428,240 @@ function ConnectorForm({
     }
   };
 
-  const Icon = info.icon;
+  const title = disconnected ? `Reconnect ${existing!.name}` : existing ? `Edit ${existing.name}` : `Connect ${label}`;
+  const subtitle = existing
+    ? `${label} · ${existing.auth === "oauth" ? "connected by signing in" : existing.auth === "token" ? "connected with a token" : "not connected"}`
+    : info.blurb;
   return (
-    <form className="card stack" onSubmit={submit}>
-      <h2 className="row" style={{ gap: "0.45rem" }}>
-        <Icon size={18} /> {existing ? `Edit ${existing.name}` : `Connect ${label}`}
-      </h2>
-      {!oauth && (
-        <details className="setup" open={!existing}>
-          <summary>How to set it up (free on every plan)</summary>
-          {info.setup}
-          {kind === "code" && kinds.code_roots.length > 0 && (
-            <p className="hint">Allowed folders on this server: {kinds.code_roots.join(", ")}</p>
-          )}
-        </details>
-      )}
+    <Dialog label={title} onClose={busy ? () => {} : onCancel}>
+      <form className="connector-form" onSubmit={submit}>
+        <DialogHeader title={title} subtitle={subtitle} kind={kind} onClose={onCancel} disabled={busy} />
 
-      {oauth && !signedIn && (
-        <div className="signin-box stack">
-          <button type="button" className="signin" onClick={startSignIn} disabled={busy || Boolean(grantId)}>
-            {busy || grantId ? <Loader2 size={16} className="spin" /> : <LogIn size={16} />} Connect with {label}
-          </button>
-          <p className="hint">
-            You'll sign in on {label}'s own page and approve read-only access. DevLens never sees your password, and you
-            can revoke access there at any time.
-          </p>
-        </div>
-      )}
-      {oauth && grant && (
-        <div className="success" role="status">
-          <CheckCircle2 size={16} />
-          <div>
-            Signed in to {label} as <strong>{grant.account}</strong>.{" "}
-            <button type="button" className="link" onClick={startSignIn} disabled={busy}>
-              Use a different account
+        {!oauth && (
+          <details className="setup" open={!existing || disconnected}>
+            <summary>How to set it up (free on every plan)</summary>
+            {info.setup}
+            {kind === "code" && kinds.code_roots.length > 0 && (
+              <p className="hint">Allowed folders on this server: {kinds.code_roots.join(", ")}</p>
+            )}
+          </details>
+        )}
+
+        {oauth && !signedIn && (
+          <div className="signin-box">
+            {waiting ? (
+              <>
+                <Loader2 size={22} className="spin signin-spinner" />
+                <div>
+                  <strong>Waiting for {label}…</strong>
+                  <p className="hint">Finish signing in in the popup window. This form fills in by itself.</p>
+                </div>
+                <div className="row wrap signin-actions">
+                  <button type="button" className="secondary sm" onClick={waiting.focus}>
+                    <ExternalLink size={14} /> Show the window
+                  </button>
+                  <button type="button" className="ghost sm" onClick={waiting.cancel}>
+                    Cancel
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div>
+                  <strong>Sign in with {label}</strong>
+                  <p className="hint">
+                    A {label} window opens where you approve read-only access. DevLens never sees your password, and you
+                    can disconnect at any time.
+                  </p>
+                </div>
+                <button type="button" className="signin" onClick={() => startSignIn()} disabled={busy || Boolean(grantId)}>
+                  {grantId ? <Loader2 size={16} className="spin" /> : <LogIn size={16} />}
+                  {grantId ? "Loading your account…" : `Connect with ${label}`}
+                </button>
+              </>
+            )}
+            <ul className="signin-points">
+              <li>
+                <ShieldCheck size={14} /> Read-only
+              </li>
+              <li>
+                <KeyRound size={14} /> Stored encrypted
+              </li>
+              <li>
+                <Unplug size={14} /> Disconnect any time
+              </li>
+            </ul>
+          </div>
+        )}
+        {oauth && grant && (
+          <div className="success" role="status">
+            <CheckCircle2 size={16} />
+            <div>
+              Signed in to {label} as <strong>{grant.account}</strong>.{" "}
+              <button type="button" className="link" onClick={() => startSignIn()} disabled={busy || Boolean(waiting)}>
+                Use a different account
+              </button>
+            </div>
+          </div>
+        )}
+        {oauth && existing?.auth === "oauth" && !grant && (
+          <div className="success" role="status">
+            <CheckCircle2 size={16} />
+            <div>
+              Connected by signing in to {label}.{" "}
+              <button type="button" className="link" onClick={() => startSignIn()} disabled={busy || Boolean(waiting)}>
+                {waiting ? "Waiting for the popup…" : "Sign in again"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {showFields && (
+          <div className="form-fields">
+            <label>
+              Name
+              <input required maxLength={200} value={name} onChange={(e) => setName(e.target.value)} />
+            </label>
+            {grant && kind === "github" && grant.options.length === 0 ? (
+              <Alert kind="notice">
+                The DevLens app isn't installed on any of your GitHub repositories yet.{" "}
+                <button type="button" className="link" onClick={installGitHubApp}>
+                  Install it on GitHub
+                </button>{" "}
+                and choose the repositories; this form fills in when you're done.
+              </Alert>
+            ) : (
+              grant && (
+                <>
+                  <OptionPicker
+                    grant={grant}
+                    value={String(values[grant.field] ?? "")}
+                    onChange={(v, config) => {
+                      setValues({ ...values, [grant.field]: v });
+                      if (config) setExtra(config);
+                    }}
+                  />
+                  {kind === "github" && (
+                    <p className="hint">
+                      Repository missing?{" "}
+                      <button type="button" className="link" onClick={installGitHubApp}>
+                        Give the app access to more repositories
+                      </button>
+                    </p>
+                  )}
+                </>
+              )
+            )}
+            {info.fields.map((f) => {
+              if (oauth && (f.secret || TOKEN_ONLY_FIELDS.has(f.key) || f.key === grant?.field)) return null;
+              if (f.browse)
+                return (
+                  <div key={f.key} className="field">
+                    <span className="field-label">{f.label}</span>
+                    <FolderPicker
+                      projectId={projectId}
+                      roots={kinds.code_roots}
+                      value={String(values[f.key] ?? "")}
+                      onChange={(path) => {
+                        setValues((v) => ({ ...v, [f.key]: path }));
+                        setError(null);
+                        // Name it after the folder, unless the admin already named it.
+                        const base = path.split("/").filter(Boolean).pop();
+                        if (base && (!name || name === label || name === lastAutoName.current)) {
+                          lastAutoName.current = base;
+                          setName(base);
+                        }
+                      }}
+                    />
+                  </div>
+                );
+              return f.checkbox ? (
+                <label key={f.key} className="switch">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(values[f.key])}
+                    onChange={(e) => setValues({ ...values, [f.key]: e.target.checked })}
+                  />
+                  <span>{f.label}</span>
+                </label>
+              ) : (
+                <label key={f.key}>
+                  <span>
+                    {f.label}
+                    {f.optional && <span className="muted"> (optional)</span>}
+                  </span>
+                  {f.multiline ? (
+                    <textarea
+                      rows={5}
+                      required={!f.optional && !(f.secret && existing && !disconnected)}
+                      placeholder={f.secret && existing && !disconnected ? "Saved. Paste a new key to replace it." : f.placeholder}
+                      value={(values[f.key] as string) ?? ""}
+                      onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}
+                    />
+                  ) : (
+                    <input
+                      type={f.secret && f.key !== "email" ? "password" : "text"}
+                      autoComplete="off"
+                      required={!f.optional && !(f.secret && existing && !disconnected)}
+                      placeholder={f.secret && existing && !disconnected ? "Saved. Enter a new one to replace it." : f.placeholder}
+                      value={(values[f.key] as string) ?? ""}
+                      onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}
+                    />
+                  )}
+                  {f.hint && <span className="hint">{f.hint}</span>}
+                </label>
+              );
+            })}
+            <label className="switch">
+              <input type="checkbox" checked={autoSync} onChange={(e) => setAutoSync(e.target.checked)} />
+              <span>Sync automatically every {kinds.sync_minutes} minutes</span>
+            </label>
+          </div>
+        )}
+
+        {error && <Alert kind="error">{error}</Alert>}
+        <div className="dialog-footer">
+          {kinds.oauth[kind] ? (
+            <button
+              type="button"
+              className="link subtle"
+              onClick={() => {
+                setMode(mode === "oauth" ? "token" : "oauth");
+                setError(null);
+              }}
+            >
+              {mode === "oauth" ? (
+                <>
+                  <KeyRound size={14} /> Use a token instead
+                </>
+              ) : (
+                <>
+                  <LogIn size={14} /> Sign in with {label} instead
+                </>
+              )}
             </button>
+          ) : (
+            <span />
+          )}
+          <div className="row">
+            <button
+              type="button"
+              className="secondary"
+              onClick={existing || returned ? onCancel : () => setKind(null)}
+              disabled={busy}
+            >
+              {existing || returned ? "Cancel" : "Back"}
+            </button>
+            {showFields && (
+              <button type="submit" disabled={busy}>
+                {busy ? <Loader2 size={16} className="spin" /> : <PlugZap size={16} />}
+                {busy ? "Checking…" : disconnected ? "Reconnect and sync" : existing ? "Save" : "Connect and sync"}
+              </button>
+            )}
           </div>
         </div>
-      )}
-      {oauth && existing?.auth === "oauth" && !grant && (
-        <p className="hint row wrap">
-          <CheckCircle2 size={14} /> Connected by signing in to {label}.
-          <button type="button" className="link" onClick={startSignIn} disabled={busy}>
-            Reconnect
-          </button>
-        </p>
-      )}
-
-      {showFields && (
-        <>
-          <label>
-            Name
-            <input required maxLength={200} value={name} onChange={(e) => setName(e.target.value)} />
-          </label>
-          {grant && kind === "github" && grant.options.length === 0 ? (
-            <Alert kind="notice">
-              The DevLens app isn't installed on any of your GitHub repositories yet.{" "}
-              <button type="button" className="link" onClick={installGitHubApp}>
-                Install it on GitHub
-              </button>{" "}
-              and choose the repositories; you'll come straight back here.
-            </Alert>
-          ) : (
-            grant && (
-              <>
-                <OptionPicker
-                  grant={grant}
-                  value={String(values[grant.field] ?? "")}
-                  onChange={(v, config) => {
-                    setValues({ ...values, [grant.field]: v });
-                    if (config) setExtra(config);
-                  }}
-                />
-                {kind === "github" && (
-                  <p className="hint">
-                    Repository missing?{" "}
-                    <button type="button" className="link" onClick={installGitHubApp}>
-                      Give the app access to more repositories
-                    </button>
-                  </p>
-                )}
-              </>
-            )
-          )}
-          {info.fields.map((f) => {
-            if (oauth && (f.secret || TOKEN_ONLY_FIELDS.has(f.key) || f.key === grant?.field)) return null;
-            return f.checkbox ? (
-              <label key={f.key} className="switch">
-                <input
-                  type="checkbox"
-                  checked={Boolean(values[f.key])}
-                  onChange={(e) => setValues({ ...values, [f.key]: e.target.checked })}
-                />
-                <span>{f.label}</span>
-              </label>
-            ) : (
-              <label key={f.key}>
-                <span>
-                  {f.label}
-                  {f.optional && <span className="muted"> (optional)</span>}
-                </span>
-                {f.multiline ? (
-                  <textarea
-                    rows={5}
-                    required={!f.optional && !(f.secret && existing)}
-                    placeholder={f.secret && existing ? "Saved. Paste a new key to replace it." : f.placeholder}
-                    value={(values[f.key] as string) ?? ""}
-                    onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}
-                  />
-                ) : (
-                  <input
-                    type={f.secret && f.key !== "email" ? "password" : "text"}
-                    autoComplete="off"
-                    required={!f.optional && !(f.secret && existing)}
-                    placeholder={f.secret && existing ? "Saved. Enter a new one to replace it." : f.placeholder}
-                    value={(values[f.key] as string) ?? ""}
-                    onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}
-                  />
-                )}
-                {f.hint && <span className="hint">{f.hint}</span>}
-              </label>
-            );
-          })}
-          <label className="switch">
-            <input type="checkbox" checked={autoSync} onChange={(e) => setAutoSync(e.target.checked)} />
-            <span>Sync automatically every {kinds.sync_minutes} minutes</span>
-          </label>
-        </>
-      )}
-
-      {error && <Alert kind="error">{error}</Alert>}
-      <div className="row wrap">
-        {showFields && (
-          <button type="submit" disabled={busy}>
-            {busy ? <Loader2 size={16} className="spin" /> : <PlugZap size={16} />}
-            {busy ? "Checking the connection…" : existing ? "Save" : "Connect and sync"}
-          </button>
-        )}
-        <button
-          type="button"
-          className="secondary"
-          onClick={existing || returned ? onCancel : () => setKind(null)}
-          disabled={busy}
-        >
-          {existing || returned ? "Cancel" : "Back"}
-        </button>
-        {kinds.oauth[kind] && (
-          <button
-            type="button"
-            className="link"
-            onClick={() => {
-              setMode(mode === "oauth" ? "token" : "oauth");
-              setError(null);
-            }}
-          >
-            {mode === "oauth" ? "Use a token instead" : `Sign in with ${label} instead`}
-          </button>
-        )}
-      </div>
-    </form>
+      </form>
+    </Dialog>
   );
 }
 
@@ -560,20 +671,22 @@ function ConnectorCard({
   role,
   onChange,
   onEdit,
+  syncMinutes,
 }: {
   connector: Connector;
   projectId: string;
   role: Role;
   onChange: (c: Connector | null) => void;
   onEdit: () => void;
+  syncMinutes: number;
 }) {
   const [message, setMessage] = useState<{ kind: "error" | "success"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const info = KINDS[c.kind];
-  const Icon = info.icon;
+  const [showCi, setShowCi] = useState(false);
   const status = STATUS[c.status];
   const running = c.status === "queued" || c.status === "syncing";
   const admin = role === "admin";
+  const disconnected = c.auth === "none" && c.kind !== "code";
 
   const act = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -589,68 +702,132 @@ function ConnectorCard({
 
   const target = configText(c.config.repo ?? c.config.channels ?? c.config.site ?? c.config.projects ?? c.config.path ?? c.config.folder);
 
+  const disconnect = () => {
+    if (
+      !window.confirm(
+        `Disconnect ${c.name}? DevLens deletes its saved sign-in and stops syncing. ` +
+          `The ${c.documents} documents already synced stay searchable (Remove deletes them).`,
+      )
+    )
+      return;
+    act(async () => {
+      const { connector, message } = await api.disconnectConnector(projectId, c.id);
+      onChange(connector);
+      setMessage({ kind: "success", text: message });
+    });
+  };
+
+  const remove = () => {
+    if (!window.confirm(`Remove ${c.name} and the ${c.documents} documents it synced?`)) return;
+    act(async () => {
+      await api.deleteConnector(projectId, c.id);
+      onChange(null);
+    });
+  };
+
   return (
-    <article className="card stack connector">
-      <div className="row wrap">
-        <span className="tile sm">
-          <Icon size={16} />
-        </span>
-        <div className="grow">
+    <article className={`card connector${disconnected ? " is-disconnected" : ""}`}>
+      <header className="connector-head">
+        <LogoPlate kind={c.kind} />
+        <div className="connector-title">
           <strong>{c.name}</strong>
-          <div className="hint">{target}</div>
+          {target && <span className="hint">{target}</span>}
         </div>
-        <span className={`badge ${status.cls}`}>
-          {running && <Loader2 size={12} className="spin" />} {status.label}
-        </span>
-      </div>
-      <div className="hint">
-        {c.documents.toLocaleString()} document{c.documents === 1 ? "" : "s"} · last synced {ago(c.last_synced_at)}
-        {c.auth === "oauth" ? " · signed in" : c.auth === "token" ? " · token" : ""}
-        {c.auto_sync ? " · syncs automatically" : " · manual sync only"}
-        {c.progress && <> · {c.progress}</>}
-      </div>
+        {disconnected ? (
+          <span className="badge">
+            <Unplug size={12} /> Disconnected
+          </span>
+        ) : (
+          <span className={`badge ${status.cls}`}>
+            {running && <Loader2 size={12} className="spin" />} {status.label}
+          </span>
+        )}
+      </header>
+
+      <ul className="connector-meta">
+        <li>
+          <FileText size={13} /> {c.documents.toLocaleString()} document{c.documents === 1 ? "" : "s"}
+        </li>
+        <li title={c.auto_sync ? `Syncs every ${syncMinutes} minutes` : "Syncs only when you press Sync now"}>
+          <Clock size={13} />
+          {disconnected
+            ? "No longer syncing"
+            : `Synced ${ago(c.last_synced_at)}${c.auto_sync ? "" : " · manual"}`}
+        </li>
+        {c.auth !== "none" && (
+          <li>
+            {c.auth === "oauth" ? <LogIn size={13} /> : <KeyRound size={13} />} {c.auth === "oauth" ? "Signed in" : "Token"}
+          </li>
+        )}
+        {c.kind === "github" && !disconnected && (
+          <li className="meta-action">
+            <button type="button" onClick={() => setShowCi(true)}>
+              <Rocket size={13} /> CI/CD
+            </button>
+          </li>
+        )}
+      </ul>
+      {c.progress && <p className="hint">{c.progress}</p>}
       {c.last_error && <Alert kind="error">{c.last_error}</Alert>}
       {message && <Alert kind={message.kind}>{message.text}</Alert>}
-      <div className="row wrap">
-        {atLeast(role, "member") && (
-          <button
-            className="secondary"
-            disabled={busy || running}
-            onClick={() => act(async () => onChange(await api.syncConnector(projectId, c.id)))}
-          >
-            <RefreshCw size={15} /> Sync now
-          </button>
-        )}
-        {admin && (
-          <>
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={() =>
-                act(async () => setMessage({ kind: "success", text: (await api.testConnector(projectId, c.id)).message }))
-              }
-            >
-              <Plug size={15} /> Test
-            </button>
-            <button className="secondary" disabled={busy} onClick={onEdit}>
-              <Pencil size={15} /> Edit
-            </button>
-            <button
-              className="secondary danger"
-              disabled={busy}
-              onClick={() => {
-                if (!window.confirm(`Remove ${c.name} and the ${c.documents} documents it synced?`)) return;
-                act(async () => {
-                  await api.deleteConnector(projectId, c.id);
-                  onChange(null);
-                });
-              }}
-            >
-              <Trash2 size={15} /> Remove
-            </button>
-          </>
-        )}
-      </div>
+
+      {(atLeast(role, "member") || admin) && (
+        <footer className="connector-actions">
+          <div className="row wrap">
+            {admin && disconnected && (
+              <button className="sm" disabled={busy} onClick={onEdit}>
+                <PlugZap size={14} /> Reconnect
+              </button>
+            )}
+            {atLeast(role, "member") && !disconnected && (
+              <button className="secondary sm" disabled={busy || running} onClick={() => act(async () => onChange(await api.syncConnector(projectId, c.id)))}>
+                <RefreshCw size={14} /> Sync now
+              </button>
+            )}
+            {admin && !disconnected && (
+              <>
+                <button
+                  className="ghost sm"
+                  disabled={busy}
+                  onClick={() =>
+                    act(async () => setMessage({ kind: "success", text: (await api.testConnector(projectId, c.id)).message }))
+                  }
+                >
+                  <Plug size={14} /> Test
+                </button>
+                <button className="ghost sm" disabled={busy} onClick={onEdit}>
+                  <Pencil size={14} /> Edit
+                </button>
+              </>
+            )}
+          </div>
+          {admin && (
+            <div className="row">
+              {!disconnected && c.kind !== "code" && (
+                <button
+                  className="icon-btn"
+                  aria-label={`Disconnect ${c.name}`}
+                  disabled={busy || c.status === "syncing"}
+                  title={c.status === "syncing" ? "Wait for the sync to finish" : "Disconnect: stop syncing and delete the saved sign-in"}
+                  onClick={disconnect}
+                >
+                  <Unplug size={16} />
+                </button>
+              )}
+              <button
+                className="icon-btn danger"
+                aria-label={`Remove ${c.name}`}
+                disabled={busy}
+                title="Remove: delete this source and everything it synced"
+                onClick={remove}
+              >
+                <Trash2 size={16} />
+              </button>
+            </div>
+          )}
+        </footer>
+      )}
+      {showCi && <CiDialog projectId={projectId} connector={c} onClose={() => setShowCi(false)} />}
     </article>
   );
 }
@@ -723,7 +900,7 @@ export default function ConnectorsPanel({ projectId, role }: { projectId: string
           }}
         />
       )}
-      {!editing && admin && (
+      {admin && connectors.length > 0 && (
         <div>
           <button
             onClick={() => {
@@ -735,28 +912,46 @@ export default function ConnectorsPanel({ projectId, role }: { projectId: string
           </button>
         </div>
       )}
-      {connectors.length === 0 && !editing ? (
+      {connectors.length === 0 ? (
         <EmptyState icon={Plug} title="No sources connected">
+          <div className="logo-row" aria-hidden="true">
+            {(Object.keys(KINDS) as ConnectorKind[]).map((k) => (
+              <LogoPlate key={k} kind={k} size="sm" />
+            ))}
+          </div>
           <p>
-            Connect Slack, GitHub, Jira, Sentry, Google Drive or a code folder, and DevLens keeps this project's knowledge
+            Connect Slack, GitHub, Jira, Google Drive or a code folder, and DevLens keeps this project's knowledge
             up to date by itself.
             {!admin && " Ask a project admin to add one."}
           </p>
+          {admin && (
+            <button
+              onClick={() => {
+                setReturned(undefined);
+                setEditing("new");
+              }}
+            >
+              <Plus size={16} /> Connect a source
+            </button>
+          )}
         </EmptyState>
       ) : (
-        connectors.map((c) => (
+        <div className="connector-grid">
+        {connectors.map((c) => (
           <ConnectorCard
             key={c.id}
             connector={c}
             projectId={projectId}
             role={role}
+            syncMinutes={kinds.sync_minutes}
             onChange={(next) => replace(c.id, next)}
             onEdit={() => {
               setReturned(undefined);
               setEditing(c);
             }}
           />
-        ))
+        ))}
+        </div>
       )}
       <p className="hint">
         Synced items show up in <Link to="../knowledge">Knowledge</Link> with a link back to where they came from.

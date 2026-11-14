@@ -59,7 +59,7 @@ def infer_source_type(filename: str) -> str:
 
 def decode_upload(filename: str, data: bytes) -> str:
     if PurePath(filename).suffix.lower() not in TEXT_EXTENSIONS:
-        raise ImportRejected("Unsupported file type. Upload .txt, .md, .log or .json.")
+        raise ImportRejected("Unsupported file type. Upload .txt, .md, .log, .json, .pdf, .docx, .xlsx or .pptx.")
     if len(data) > settings.IMPORT_MAX_BYTES:
         raise ImportRejected(f"File is larger than {settings.IMPORT_MAX_BYTES:,} bytes.")
     try:
@@ -133,9 +133,12 @@ def parse_chat_export(raw: str) -> tuple[str, list[str]]:
     return "\n".join(lines), authors
 
 
-def build_preview(filename: str, data: bytes, source_type: str | None) -> ImportPreview:
-    """Parse and sanitize an upload. CPU-bound; call it off the event loop."""
-    raw = decode_upload(filename, data)
+def build_preview(filename: str, data: bytes, source_type: str | None, *, text: str | None = None) -> ImportPreview:
+    """Parse and sanitize an upload. CPU-bound; call it off the event loop.
+
+    `text` is for PDF and Office files, whose text was extracted beforehand.
+    """
+    raw = text if text is not None else decode_upload(filename, data)
     if PurePath(filename).suffix.lower() == ".json":
         text, participants = parse_chat_export(raw)
         is_chat = True

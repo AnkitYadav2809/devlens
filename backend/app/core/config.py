@@ -38,6 +38,8 @@ class Settings(BaseSettings):
 
     # spaCy refuses texts over 1,000,000 characters, so keep uploads under that.
     IMPORT_MAX_BYTES: int = Field(default=1_000_000, le=1_000_000)
+    # PDF and Office files (uploads and Drive): they're mostly not text, so they may be bigger.
+    DOCUMENT_MAX_BYTES: int = Field(default=25_000_000, le=100_000_000)
     IMPORT_PREVIEW_TTL_HOURS: int = 24
     CHECKPOINT_RETENTION_HOURS: int = 24
 
@@ -70,8 +72,10 @@ class Settings(BaseSettings):
     # "Connect with…" sign-in for connectors. Each provider's button appears once its app is set
     # up here (see README → Connect buttons). Pasting a token works either way.
     # Providers send people back to {OAUTH_REDIRECT_BASE}/api/v1/oauth/<provider>/callback; it
-    # defaults to FRONTEND_URL. Slack only accepts https, so use a tunnel for local testing.
+    # defaults to FRONTEND_URL. Slack only accepts https: SLACK_REDIRECT_BASE (e.g. a tunnel)
+    # overrides the base for Slack alone, so the other providers can stay on http://localhost.
     OAUTH_REDIRECT_BASE: str = ""
+    SLACK_REDIRECT_BASE: str = ""
     # A GitHub App: its URL name (github.com/apps/<slug>), id, OAuth client and private key file.
     GITHUB_APP_SLUG: str = ""
     GITHUB_APP_ID: str = ""

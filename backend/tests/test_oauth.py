@@ -21,7 +21,7 @@ def redis(monkeypatch):
 def configured(monkeypatch):
     s = oauth.settings
     for name, value in {
-        "FRONTEND_URL": "http://localhost:5173", "OAUTH_REDIRECT_BASE": "",
+        "FRONTEND_URL": "http://localhost:5173", "OAUTH_REDIRECT_BASE": "", "SLACK_REDIRECT_BASE": "",
         "SLACK_CLIENT_ID": "sc", "SLACK_CLIENT_SECRET": "ss",
         "ATLASSIAN_CLIENT_ID": "ac", "ATLASSIAN_CLIENT_SECRET": "as",
         "GOOGLE_CLIENT_ID": "gc", "GOOGLE_CLIENT_SECRET": "gs",
@@ -47,6 +47,13 @@ async def test_sign_in_urls_carry_state_and_callback(configured):
 async def test_redirect_base_overrides_frontend_url(configured, monkeypatch):
     monkeypatch.setattr(oauth.settings, "OAUTH_REDIRECT_BASE", "https://devlens.example.com/")
     assert oauth.redirect_uri("slack") == "https://devlens.example.com/api/v1/oauth/slack/callback"
+
+
+async def test_slack_base_applies_to_slack_only(configured, monkeypatch):
+    monkeypatch.setattr(oauth.settings, "SLACK_REDIRECT_BASE", "https://tunnel.example.com")
+    assert oauth.redirect_uri("slack") == "https://tunnel.example.com/api/v1/oauth/slack/callback"
+    for provider in ("gdrive", "jira", "github"):
+        assert oauth.redirect_uri(provider) == f"http://localhost:5173/api/v1/oauth/{provider}/callback"
 
 
 async def test_state_works_once(configured):
@@ -161,3 +168,31 @@ async def test_revoked_refresh_tells_the_admin_to_reconnect(monkeypatch):
     monkeypatch.setattr(tokens.Http, "request", request)
     with pytest.raises(ConnectorError, match="Reconnect"):
         await tokens.refresh_google({"refresh_token": "r", "expires_at": 0})
+
+
+async def test_disconnect_revokes_only_tokens_devlens_signed_in_for(monkeypatch):
+    from app.connectors import base
+    calls = []
+
+    async def request(self, method, url, **kwargs):
+        calls.append(url)
+        return _FakeResponse({"ok": True})
+    monkeypatch.setattr(base.Http, "request", request)
+
+    assert await oauth.revoke("slack", {"token": "xoxb-1", "oauth": True}) is True
+    assert await oauth.revoke("gdrive", {"refresh_token": "r", "oauth": True}) is True
+    assert calls == ["https://slack.com/api/auth.revoke", "https://oauth2.googleapis.com/revoke"]
+    # A pasted token belongs to whoever made it.
+    assert await oauth.revoke("slack", {"token": "xoxb-pasted"}) is False
+    # GitHub and Atlassian access is removed on their own pages.
+    assert await oauth.revoke("jira", {"refresh_token": "r", "oauth": True}) is False
+    assert len(calls) == 2
+
+
+async def test_disconnect_survives_a_failed_revoke(monkeypatch):
+    from app.connectors import base
+
+    async def request(self, method, url, **kwargs):
+        raise ConnectorError("Couldn't reach Google.")
+    monkeypatch.setattr(base.Http, "request", request)
+    assert await oauth.revoke("gdrive", {"refresh_token": "r", "oauth": True}) is False

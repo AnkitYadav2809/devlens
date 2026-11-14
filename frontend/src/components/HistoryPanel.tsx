@@ -61,7 +61,7 @@ export default function HistoryPanel({ projectId, role }: { projectId: string; r
                 </button>
               )}
             </div>
-            {expanded && <Report result={run} documents={documents} projectId={projectId} feedback={run.feedback} />}
+            {expanded && <Report result={run} documents={documents} projectId={projectId} feedback={run.feedback} role={role} />}
           </li>
         );
       })}

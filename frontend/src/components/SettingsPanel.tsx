@@ -23,6 +23,11 @@ const ACTION_TEXT: Record<string, string> = {
   chat_message: "asked the chatbot",
   eval_started: "started an evaluation run",
   budget_alert: "sent a budget alert",
+  connector_added: "connected a source",
+  connector_updated: "edited a source",
+  connector_disconnected: "disconnected a source",
+  connector_removed: "removed a source",
+  connector_synced: "synced a source",
 };
 
 export default function SettingsPanel({ project, onChange }: { project: Project; onChange: () => void }) {
@@ -64,7 +69,8 @@ export default function SettingsPanel({ project, onChange }: { project: Project;
       {error && <Alert kind="error">{error}</Alert>}
       {message && <Alert kind="success">{message}</Alert>}
 
-      <form className="card stack" onSubmit={rename}>
+      <div className="settings-layout">
+      <form className="card stack settings-name" onSubmit={rename}>
         <h2>Project name</h2>
         <div className="row">
           <input required maxLength={200} value={name} onChange={(e) => setName(e.target.value)} />
@@ -74,7 +80,7 @@ export default function SettingsPanel({ project, onChange }: { project: Project;
         </div>
       </form>
 
-      <section className="card stack">
+      <section className="card stack settings-activity">
         <h2>Activity</h2>
         <p className="hint">Metadata only: who did what and when. Content is never logged.</p>
         {events === null ? (
@@ -110,7 +116,7 @@ export default function SettingsPanel({ project, onChange }: { project: Project;
         )}
       </section>
 
-      <section className="card stack danger-zone">
+      <section className="card stack danger-zone settings-danger">
         <h2>Delete project</h2>
         <p className="hint">
           Permanently deletes all documents, chats, debug runs and the activity log for everyone. Type the project
@@ -123,6 +129,7 @@ export default function SettingsPanel({ project, onChange }: { project: Project;
           </button>
         </div>
       </section>
+      </div>
     </div>
   );
 }

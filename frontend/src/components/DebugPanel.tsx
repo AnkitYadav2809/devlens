@@ -1,8 +1,18 @@
-import { CheckCircle2, Circle, Loader2, PenLine, Search } from "lucide-react";
+import { CheckCircle2, Circle, History, Loader2, PenLine, Search } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 
-import { api, atLeast, type DebugDraft, type DebugResult, type DebugStep, type DocumentSummary, type Role } from "../api";
+import {
+  api,
+  atLeast,
+  type DebugDraft,
+  type DebugResult,
+  type DebugStep,
+  type DocumentSummary,
+  type PostmortemMatch,
+  type Role,
+} from "../api";
+import { MatchList } from "./PostmortemsPanel";
 import Redacted from "./Redacted";
 import Report from "./Report";
 import { Alert } from "./ui";
@@ -80,6 +90,8 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
   const [elapsed, setElapsed] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Past postmortems like this bug: back in about a second, long before the analysis.
+  const [seenBefore, setSeenBefore] = useState<PostmortemMatch[] | null>(null);
   const abort = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -100,6 +112,9 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
     setElapsed(null);
     setSteps({ privacy: { state: "active", detail: null } });
     setBusy(true);
+    setSeenBefore(null);
+    if (question.trim().length >= 10)
+      api.findFix(projectId, question.trim()).then(setSeenBefore, () => setSeenBefore(null));
     try {
       for await (const ev of api.debugStream(projectId, question, controller.signal)) {
         if (ev.event === "run") {
@@ -175,6 +190,20 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
           </button>
         </div>
       </form>
+      {seenBefore && seenBefore.length > 0 && (
+        <section className="card stack seen-before">
+          <div className="row" style={{ gap: "0.5rem" }}>
+            <History size={17} />
+            <div className="grow">
+              <h2>Seen before</h2>
+              <p className="hint">
+                Published postmortems describe a similar problem. Check their fix while the analysis runs.
+              </p>
+            </div>
+          </div>
+          <MatchList projectId={projectId} matches={seenBefore} />
+        </section>
+      )}
       {steps && (busy || !result) && <StepList steps={steps} />}
       {busy && (
         <p className="hint">
@@ -186,7 +215,7 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
       {result && (
         <>
           {elapsed !== null && <p className="hint">Finished in {Math.round(elapsed / 1000)} s.</p>}
-          <Report result={result} documents={documents ?? []} projectId={projectId} />
+          <Report result={result} documents={documents ?? []} projectId={projectId} role={role} />
         </>
       )}
     </div>

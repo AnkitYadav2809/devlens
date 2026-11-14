@@ -94,15 +94,83 @@ def allowed_roots() -> list[Path]:
     return [Path(r.strip()).expanduser().resolve() for r in settings.CODE_ROOTS.split(",") if r.strip()]
 
 
+def _inside_roots(folder: Path) -> bool:
+    return any(folder == root or root in folder.parents for root in allowed_roots())
+
+
 def check_folder(path: str) -> Path:
     if not allowed_roots():
         raise ConnectorError("Code folders are turned off on this server. Set CODE_ROOTS in the backend .env.")
+    if not (path or "").strip():
+        # An empty path would resolve to the server's working directory.
+        raise ConnectorError("Choose a folder.")
     folder = Path(path).expanduser().resolve()
-    if not any(folder == root or root in folder.parents for root in allowed_roots()):
+    if not _inside_roots(folder):
         raise ConnectorError("That folder is outside the folders this server allows (CODE_ROOTS).")
     if not folder.is_dir():
         raise ConnectorError("That folder doesn't exist on the server.")
     return folder
+
+
+MAX_LISTED_FOLDERS = 500
+
+
+def _is_git(folder: Path) -> bool:
+    try:
+        return (folder / ".git").exists()
+    except OSError:
+        return False
+
+
+def list_folders(path: str | None) -> dict:
+    """The subfolders an admin can pick from, never outside CODE_ROOTS.
+
+    With no path: the single allowed root's contents, or the list of roots when there are several.
+    Hidden folders and the ones a sync skips (node_modules, build output, …) aren't listed, and a
+    symlink only counts if where it points is allowed too.
+    """
+    roots = [r for r in allowed_roots() if r.is_dir()]
+    if not allowed_roots():
+        raise ConnectorError("Code folders are turned off on this server. Set CODE_ROOTS in the backend .env.")
+    if not (path or "").strip():
+        if len(roots) != 1:
+            return {
+                "path": None, "parent": None, "is_git": False, "truncated": False,
+                "folders": [{"name": str(r), "path": str(r), "git": _is_git(r)} for r in roots],
+            }
+        path = str(roots[0])
+    folder = check_folder(path)
+    try:
+        children = sorted(folder.iterdir(), key=lambda p: p.name.lower())
+    except PermissionError:
+        raise ConnectorError("DevLens isn't allowed to open that folder on the server.")
+    folders, truncated = [], False
+    for child in children:
+        if child.name.startswith(".") or child.name in SKIP_DIRS:
+            continue
+        try:
+            if not child.is_dir():
+                continue
+            target = child.resolve()
+        except OSError:
+            continue
+        if not _inside_roots(target):
+            continue
+        if len(folders) >= MAX_LISTED_FOLDERS:
+            truncated = True
+            break
+        folders.append({"name": child.name, "path": str(target), "git": _is_git(target)})
+    at_root = folder in roots
+    parent = None if at_root else str(folder.parent)
+    return {
+        "path": str(folder),
+        # At a root: "up" leads to the list of roots when there are several, else nowhere.
+        "parent": parent,
+        "has_root_list": at_root and len(roots) > 1,
+        "is_git": _is_git(folder),
+        "folders": folders,
+        "truncated": truncated,
+    }
 
 
 def _git(folder: Path, *args: str) -> str | None:

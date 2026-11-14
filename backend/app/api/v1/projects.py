@@ -215,6 +215,9 @@ async def delete_document(
         )
         if document is None:
             raise HTTPException(status_code=404, detail="Document not found")
+        if document.source_type == "postmortem":
+            # Managed by its postmortem; deleting it here would leave the postmortem "published" but unsearchable.
+            raise HTTPException(status_code=409, detail="This is a published postmortem. Unpublish or delete it in Postmortems.")
         if role != "admin" and document.created_by != user.id:
             raise HTTPException(status_code=403, detail="Only admins can delete documents someone else imported")
         await session.delete(document)

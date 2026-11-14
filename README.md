@@ -11,7 +11,7 @@ What a team gets:
 
 - **Import** chats (Slack, WhatsApp, JSON exports), logs and docs — redacted, reviewed, then indexed.
 - **Chat** with the project's knowledge: streamed answers, live progress steps, cited sources, follow-ups.
-- **Connectors**: Slack, GitHub, Jira, Sentry, Google Drive and local code folders stay in sync by themselves.
+- **Connectors**: Slack, GitHub, Jira, Google Drive and local code folders stay in sync by themselves.
 - **Code awareness**: answers cite files and line numbers, and link errors to the code they point at.
 - **Debug**: root-cause reports where every claim must quote its evidence and be judged to support it,
   streamed live: progress steps, then a draft as the model writes, then the verified report.
@@ -58,7 +58,7 @@ backend/app/
 ├── incidents/service.py    extracts verified timeline events chunk by chunk
 ├── digests/service.py      weekly digest content, email rendering and scheduling
 ├── debugging/service.py    persist sanitized run + audit event
-├── connectors/             slack, github, jira, sentry, gdrive, code (folders); sync engine; encrypted
+├── connectors/             slack, github, jira, gdrive, code (folders); sync engine; encrypted
 │                           tokens; oauth.py (provider sign-in) and tokens.py (refreshing them)
 ├── core/                   config, Redis rate limiter, job queue, email, maintenance, safe errors
 └── db/                     SQLAlchemy models and async session
@@ -110,6 +110,63 @@ Gateway, and a short summary is written last. People can add, edit, delete and r
 (an edited event is never overwritten by a rebuild), resolve or reopen the incident, and copy
 or download a Markdown postmortem. Generation runs in the background with progress.
 
+## PDF and Office files
+
+Uploads (Import) and Google Drive connectors read PDFs and Word, Excel and PowerPoint files
+(`.docx`, `.xlsx`, `.pptx`; up to `DOCUMENT_MAX_BYTES`, 25 MB). Their text becomes Markdown-ish:
+`## Page n`, `## Sheet: name` with comma-separated rows, `## Slide n` with speaker notes, Word
+headings, lists and tables. It then goes through the Privacy Gateway like any other import.
+
+These files come from outside, so they're parsed in a separate process limited to 60 seconds
+and 1 GB of memory; Office files (zip archives) that would unpack to over 200 MB aren't opened.
+Scanned PDFs (no text layer; there's no OCR), password-protected PDFs and old `.doc/.xls/.ppt`
+files are refused with a reason. On Drive, such files are listed as skipped on the connector
+card and aren't downloaded again until they change.
+
+## Issues from answers
+
+**Create issue** appears on each cause of a Debug report (and for the whole report), on Chat
+answers, and on each postmortem action item (members and admins). It opens a draft built from
+what DevLens stored (the question, the cause with its confidence and verified evidence quotes,
+suggested fixes, and a link back) for the person to edit, then files it in a connected GitHub
+repository (with labels) or Jira project (issue type, description in Jira's rich text). Nothing
+is filed until they press Create, the edited text is redacted again before it leaves, and
+DevLens remembers what was filed from what: the issue key shows next to the answer, and filing
+the same thing to the same place twice needs an explicit "file it again".
+
+Writing needs **Issues: Read and write** on the GitHub App (or token), and Jira's
+`write:jira-work` scope: signing in with Atlassian now asks for it, so reconnect existing Jira
+connectors (Edit → Sign in again). Without them, filing says exactly which to add.
+
+## CI/CD status
+
+For each connected GitHub repository, **Overview** shows a *Deployments & CI* card and the
+connector's **CI/CD** chip opens the full view: the latest deployment per environment
+(production first; if the latest deploy failed, which commit is still live) and the latest run
+of each GitHub Actions workflow, with all recent runs on request. It's read-only, refreshed
+every 30 seconds while something is running, and cached for 60 seconds. Without the Actions or
+Deployments permission, that part says which permission to add; nothing else breaks.
+
+Syncs also store one `ci` knowledge document per day of runs and deploys (last 30 days), so
+Debug and Chat can connect "errors since 14:00" with "the 14:02 production deploy of abc1234".
+
+## Postmortems and "Find a fix"
+
+A postmortem records what broke, its impact, the root cause, the fix, lessons and action items,
+plus the services involved. Write one from scratch, or choose **Write postmortem** on an
+incident: the worker drafts the empty sections from its timeline (about 30 seconds on a 3B
+model on CPU). A draft only fills empty sections, never what someone wrote.
+
+**Publishing** (it needs a root cause and a resolution) turns the postmortem into a knowledge
+document, so Chat and Debug cite it like any other source. **Find a fix** (on the Postmortems
+page) and **Seen before** (on Debug, shown in about a second while the analysis runs) match a
+described problem against published postmortems by vector search, with no model call, and
+show each match's cause and fix. A match is labelled *strong* above a similarity of 0.68;
+below that, only the single best one is shown, as *possibly related* (0.58 and up). These
+thresholds came from a small calibration set (`STRONG_SIMILARITY`, `POSSIBLE_SIMILARITY` in
+`app/postmortems/service.py`). Editing a published postmortem re-indexes it; unpublishing
+removes it from search.
+
 ## Weekly digests
 
 Every `DIGEST_WEEKDAY` from `DIGEST_HOUR` in `DIGEST_TIMEZONE`, each project gets a digest for
@@ -130,6 +187,10 @@ running when the worker stopped is picked up again when it restarts. Start it ne
 cd backend && arq app.worker.WorkerSettings          # add --watch app while developing
 ```
 
+**After editing `.env`, restart both the API and the worker.** `--reload` and `--watch` only
+react to code changes; `.env` is read once, when each process starts. Connector syncs run in the
+worker, so a worker started before you added a provider's keys fails with "isn't set" errors.
+
 If the worker isn't running, the app shows a banner and jobs wait in the queue. With SMTP unset,
 emails (reset and invite links) are printed in the **worker's** terminal. `WORKER_MAX_JOBS` (2)
 sets how many jobs run at once; they share one local model, so more mostly means slower.
@@ -148,22 +209,27 @@ None of them needs a paid plan:
 
 | Source | What's synced | What you need (free) |
 |---|---|---|
-| Slack | Channel messages and threads, one document per channel per day (first sync: last `SLACK_BACKFILL_DAYS`) | A Slack app with a bot token (`xoxb-`), scopes `channels:history channels:read groups:history groups:read users:read`, invited to each channel. The free plan only keeps 90 days of history. |
-| GitHub | Issues, PRs and comments; commits of the last 30 days; the code at the branch head | A fine-grained personal access token, read-only Contents, Issues, Pull requests, Metadata |
+| Slack | Channel messages and threads, one document per channel per day (first sync: last `SLACK_BACKFILL_DAYS`) | A Slack app with a bot token (`xoxb-`), scopes `channels:history channels:read channels:join groups:history groups:read users:read`. It joins the public channels you pick by itself; private channels need `/invite @your-app`. The free plan only keeps 90 days of history. |
+| GitHub | Issues, PRs and comments; commits, workflow runs and deployments of the last 30 days; the code at the branch head | A fine-grained personal access token, read-only Contents, Issues, Pull requests, Metadata, plus Actions and Deployments for CI/CD |
 | Jira Cloud | Issues matching a JQL query, with description and comments | Site URL, account email, API token (free plan: up to 10 users) |
-| Sentry | Unresolved issues of the last 14 days with the latest event's stack trace | Auth token with `project:read event:read`, org and project slugs (free Developer plan works) |
-| Google Drive | Docs, Sheets, Slides and text files in a shared folder | A Google Cloud service account (no billing), Drive API enabled, folder shared with its email |
-| Code folder | Code files in a folder on the DevLens server, plus its git log | The folder must be under `CODE_ROOTS` (empty turns this connector off) |
+| Google Drive | Docs, Sheets, Slides, PDFs, Word/Excel/PowerPoint (.docx/.xlsx/.pptx) and text files in a shared folder | A Google Cloud service account (no billing), Drive API enabled, folder shared with its email |
+| Code folder | Code files in a folder on the DevLens server, plus its git log | The folder must be under `CODE_ROOTS` (empty turns this connector off). Admins pick it by browsing the server's folders in the form, or type a path. |
 
 Step-by-step setup for each is shown in the app when you add one.
 
 ### Connect buttons (sign in instead of pasting tokens)
 
 GitHub, Slack, Jira and Google Drive can also be connected with a **Connect with…** button:
-the admin signs in on the provider's own page, approves read-only access, and comes back to
-pick channels, a repository, a Jira site or a folder. DevLens never sees their password, and
-access can be revoked from the provider at any time. Pasting a token still works ("Use a token
-instead"), and Sentry stays token-only (its sign-in needs a Sentry-approved public integration).
+the provider's sign-in page opens in a popup window, the admin approves read-only access, and
+the form (still open in DevLens) fills in so they can pick channels, a repository, a Jira site
+or a folder. DevLens never sees their password. Pasting a token still works ("Use a token
+instead"). If the browser blocks the popup, the whole page goes to the provider and comes back.
+
+**Disconnect** (the unplug icon on a connector) deletes the saved sign-in or token and stops
+syncing, but keeps what was already synced searchable; **Reconnect** signs in again and catches
+up. Sign-ins DevLens made are also revoked at Slack and Google; for GitHub and Jira, the message
+says where to remove the app on their side. **Remove** (the bin icon) deletes the connector and
+everything it synced.
 
 Each button appears once its provider's app is registered and its keys are in `.env`. That's
 done **once per DevLens install**; after that every admin just clicks. All four are free.
@@ -177,7 +243,10 @@ expire after an hour):
    organization's settings, to own it there).
 2. Callback URL **and** Setup URL: `<base>/api/v1/oauth/github/callback`; tick "Redirect on update".
    Leave "Request user authorization (OAuth) during installation" off. Webhook: untick Active.
-3. Repository permissions, all **Read-only**: Contents, Issues, Pull requests, Metadata.
+3. Repository permissions: **Read-only** Contents, Pull requests, Metadata, Actions, Deployments;
+   **Read and write** Issues (only used when someone files an issue from DevLens). (Actions and Deployments are only for the CI/CD view. Adding permissions to an
+   installed app needs the installation's owner to accept them: GitHub → Settings → Applications →
+   Installed GitHub Apps → Configure.)
 4. Create it, then: generate a client secret, and generate a private key (a `.pem` file; keep it
    outside the repository).
 5. `.env`: `GITHUB_APP_SLUG` (the name in the app's URL, github.com/apps/<slug>), `GITHUB_APP_ID`,
@@ -188,8 +257,10 @@ expire after an hour):
 1. api.slack.com/apps → Create New App → From scratch.
 2. OAuth & Permissions → Redirect URLs: `<base>/api/v1/oauth/slack/callback`. Slack only accepts
    **https** here: for local testing, run a tunnel (e.g. `cloudflared tunnel --url http://localhost:5173`)
-   and set `OAUTH_REDIRECT_BASE` to its https address. People still use DevLens at `FRONTEND_URL`.
-3. Bot Token Scopes: `channels:history channels:read groups:history groups:read users:read`.
+   and set `SLACK_REDIRECT_BASE` to its https address (Slack only; the other providers keep using
+   `http://localhost`). People still use DevLens at `FRONTEND_URL`.
+3. Bot Token Scopes: `channels:history channels:read channels:join groups:history groups:read users:read`
+   (`channels:join` lets the app join the public channels you pick; private ones need an `/invite`).
 4. Basic Information → App Credentials → `.env`: `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`. To let
    other workspaces connect, turn on Manage Distribution → public distribution.
 
@@ -228,8 +299,6 @@ whole lines, preferably before top-level definitions, and start with `File: path
 so answers cite files and lines, and GitHub citations link to the exact commit.
 Search adds exact matches for identifiers in the question (`get_pool_size`, `app/db.py`,
 `OPS-123`, anything in backticks) to the vector search, so names that embeddings blur still hit.
-Sentry stack traces carry file paths and line numbers, so errors and the code they point at
-are retrieved together.
 
 ## Models and speed
 
@@ -316,8 +385,8 @@ different prompts aren't compared blindly.
 ## Chat import (Workflow A)
 
 ```
-upload (.txt .md .log, or JSON chat export, ≤ 1 MB)
-  → parse → Privacy Gateway (secrets + PII) → stored sanitized preview + redaction counts
+upload (.txt .md .log, or JSON chat export, ≤ 1 MB; or .pdf .docx .xlsx .pptx, ≤ 25 MB)
+  → parse (documents: text extracted in a limited child process) → Privacy Gateway (secrets + PII) → stored sanitized preview + redaction counts
   → user reviews → confirm: chunk + embed into documents/chunks
                  → discard: deleted
 ```
@@ -445,8 +514,7 @@ LangGraph's checkpoint tables are created by the checkpointer itself, not by Ale
 
 ## Still to build
 
-- **Phase 3b:** Google/Microsoft sign-in to DevLens itself; creating GitHub/Jira issues from
-  answers; PDF and Office files from Drive; Jira Server/Data Center; Sentry sign-in.
+- **Phase 3b:** Google/Microsoft sign-in to DevLens itself; Jira Server/Data Center; OCR for scanned PDFs.
 - **Resuming interrupted runs** from their checkpoints (they are kept, but nothing resumes them).
 - **Encrypted checkpoints** (LangGraph's `EncryptedSerializer`) as defense in depth.
 - **PII fixtures and evaluation metrics:** names of people who are neither senders nor

@@ -16,7 +16,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from app.ai.usage import usage_scope
-from app.connectors import code, gdrive, github, jira, secrets, sentry, slack
+from app.connectors import code, gdrive, github, jira, secrets, slack
 from app.connectors.base import ConnectorError, Item, SyncResult
 from app.core import jobs
 from app.core.config import settings
@@ -42,7 +42,6 @@ SOURCES = {
     "slack": Source("Slack", slack.sync, slack.test, ("token",)),
     "github": Source("GitHub", github.sync, github.test, ("token",)),
     "jira": Source("Jira", jira.sync, jira.test, ("email", "token")),
-    "sentry": Source("Sentry", sentry.sync, sentry.test, ("token",)),
     "gdrive": Source("Google Drive", gdrive.sync, gdrive.test, ("service_account_json",)),
     "code": Source("Code folder", code.sync_folder, code.test_folder, ()),
 }
@@ -141,9 +140,13 @@ async def store(connector: Connector, result: SyncResult) -> dict[str, int]:
     return stats
 
 
-def summary(stats: dict[str, int]) -> str:
+def summary(stats: dict[str, int], skipped: list[str] | None = None) -> str:
     parts = [f"{stats[k]:,} {k}" for k in ("added", "updated", "removed") if stats[k]]
-    return ", ".join(parts) + f" ({stats['unchanged']:,} unchanged)" if parts else "Up to date"
+    text = ", ".join(parts) + f" ({stats['unchanged']:,} unchanged)" if parts else "Up to date"
+    if skipped:
+        # Shown on the connector card; the first few say why.
+        text += f". Skipped {len(skipped)}: " + "; ".join(skipped[:3]) + ("…" if len(skipped) > 3 else "")
+    return text[:200]
 
 
 async def run(connector_id: str) -> None:
@@ -151,6 +154,17 @@ async def run(connector_id: str) -> None:
         connector = await session.get(Connector, connector_id)
         if connector is None:
             return  # deleted while queued
+        if SOURCES[connector.kind].secret_fields and not connector.secret:
+            # Disconnected while queued: nothing to do. Only if it still is, though: a reconnect in
+            # the meantime queued a sync that this job (holding the job id) must now carry out.
+            done = await session.execute(
+                update(Connector).where(Connector.id == connector_id, Connector.secret.is_(None))
+                .values(status="idle", progress=None)
+            )
+            await session.commit()
+            if done.rowcount:
+                return
+            await session.refresh(connector)
         connector.status, connector.progress, connector.last_error = "syncing", "Fetching…", None
         await session.commit()
         session.expunge(connector)
@@ -160,12 +174,14 @@ async def run(connector_id: str) -> None:
     before: dict = {}
     try:
         source = SOURCES[connector.kind]
+        if source.secret_fields and not connector.secret:
+            raise ConnectorError("Disconnected. Reconnect it (Edit) before syncing.")
         secret = secrets.decrypt(connector.secret)
         before = dict(secret)
         result = await source.sync(connector.config, secret, connector.cursor or {})
         with usage_scope(project_id=connector.project_id, user_id=connector.created_by, feature="sync", ref_id=connector_id):
             stats = await store(connector, result)
-        status, cursor, progress = "ok", result.cursor, summary(stats)
+        status, cursor, progress = "ok", result.cursor, summary(stats, result.skipped)
         async with SessionLocal() as session:
             session.add(AuditEvent(
                 project_id=connector.project_id, user_id="system", action="connector_synced",
@@ -193,7 +209,9 @@ async def save_secret_if_changed(connector_id: str, before: dict, after: dict) -
     if after and after != before:
         async with SessionLocal() as session:
             await session.execute(
-                update(Connector).where(Connector.id == connector_id).values(secret=secrets.encrypt(after))
+                # Not onto a connector that was disconnected meanwhile.
+                update(Connector).where(Connector.id == connector_id, Connector.secret.is_not(None))
+                .values(secret=secrets.encrypt(after))
             )
             await session.commit()
 

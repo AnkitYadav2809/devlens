@@ -1,7 +1,8 @@
 import { AlertTriangle, CheckCircle2, CircleSlash, ExternalLink, FileText, Loader2, ShieldCheck, ShieldQuestion } from "lucide-react";
 
-import type { DebugResult, DocumentSummary, Feedback } from "../api";
+import { atLeast, type DebugResult, type DocumentSummary, type Feedback, type Role } from "../api";
 import FeedbackButtons from "./FeedbackButtons";
+import { IssueButton, useIssueLinks } from "./Issues";
 import Redacted from "./Redacted";
 
 const STATUS: Record<string, { text: string; icon: typeof CheckCircle2 }> = {
@@ -33,12 +34,17 @@ export default function Report({
   documents,
   projectId,
   feedback,
+  role,
 }: {
   result: DebugResult;
   documents: DocumentSummary[];
   projectId?: string;
   feedback?: Feedback;
+  /** Members and admins can file issues from the report. */
+  role?: Role;
 }) {
+  const canFile = Boolean(projectId && role && atLeast(role, "member") && result.report && result.run_id);
+  const { links, add } = useIssueLinks(projectId ?? "", "debug_run", canFile ? result.run_id : null);
   const titles = new Map(documents.map((d) => [d.id, d.title]));
   const urls = new Map(documents.map((d) => [d.id, d.url]));
   const report = result.report;
@@ -73,6 +79,9 @@ export default function Report({
                   <span className="badge warn">
                     <ShieldQuestion size={12} /> Unchecked
                   </span>
+                )}
+                {canFile && (
+                  <IssueButton projectId={projectId!} source={{ kind: "debug_run", id: result.run_id, item: i }} links={links} onCreated={add} compact label="Create an issue for this cause" />
                 )}
                 <span className="confidence" title="Model confidence">
                   <span className="bar">
@@ -111,6 +120,9 @@ export default function Report({
             Was this analysis helpful?
           </span>
           <FeedbackButtons projectId={projectId} targetType="debug_run" targetId={result.run_id} initial={feedback} />
+          {canFile && (
+            <IssueButton projectId={projectId} source={{ kind: "debug_run", id: result.run_id, item: -1 }} links={links} onCreated={add} label="Create issue from report" />
+          )}
         </div>
       )}
     </div>

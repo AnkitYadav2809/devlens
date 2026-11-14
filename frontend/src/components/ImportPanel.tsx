@@ -5,7 +5,7 @@ import { api, type ImportPreview } from "../api";
 import Redacted from "./Redacted";
 import { Alert } from "./ui";
 
-const ACCEPT = ".txt,.md,.log,.json";
+const ACCEPT = ".txt,.md,.log,.json,.pdf,.docx,.xlsx,.pptx";
 
 export default function ImportPanel({ projectId }: { projectId: string }) {
   const [file, setFile] = useState<File | null>(null);
@@ -81,7 +81,7 @@ export default function ImportPanel({ projectId }: { projectId: string }) {
           <span className="empty-icon">{file ? <FileUp size={20} /> : <UploadCloud size={20} />}</span>
           <strong>{file ? file.name : "Drop a file here, or click to browse"}</strong>
           <span className="hint">
-            .txt, .md, .log, or a JSON / WhatsApp chat export · up to 1 MB
+            .txt, .md, .log, a JSON / WhatsApp chat export (up to 1 MB), or PDF, Word, Excel and PowerPoint files (up to 25 MB)
           </span>
         </label>
         <div className="row">

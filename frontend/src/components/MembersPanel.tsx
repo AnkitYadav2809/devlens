@@ -95,7 +95,7 @@ export default function MembersPanel({
               value={email}
               onChange={(e) => setEmail(e.target.value)}
             />
-            <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value as Role)}>
+            <select className="role-select" value={inviteRole} onChange={(e) => setInviteRole(e.target.value as Role)}>
               <option value="viewer">Viewer</option>
               <option value="member">Member</option>
               <option value="admin">Admin</option>

@@ -1,4 +1,5 @@
-from datetime import datetime
+import json
+from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -6,19 +7,19 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from app.auth.dependencies import CurrentUser, get_current_user
-from app.connectors import oauth, secrets
+from app.connectors import ci, github, oauth, secrets
 from app.connectors.base import ConnectorError
-from app.connectors.code import allowed_roots
+from app.connectors.code import allowed_roots, list_folders
 from app.connectors.sync import SOURCES, save_secret_if_changed, start
 from app.core.config import settings
-from app.core.rate_limit import check_rate_limit
+from app.core.rate_limit import check_rate_limit, get_redis
 from app.db.models import AuditEvent, Connector, Document
 from app.db.session import SessionLocal
 from app.projects.service import require_project_access
 
 router = APIRouter(prefix="/projects", tags=["connectors"])
 
-Kind = Literal["slack", "github", "jira", "sentry", "gdrive", "code"]
+Kind = Literal["slack", "github", "jira", "gdrive", "code"]
 # Settings that are lists in the source, typed as comma-separated text in the UI.
 LIST_FIELDS = ("channels", "projects")
 
@@ -102,6 +103,13 @@ async def _from_grant(grant_id: str, *, user_id: str, project_id: str, kind: str
         raise HTTPException(status_code=422, detail=str(exc))
 
 
+def _disconnected(c: Connector) -> bool:
+    return bool(SOURCES[c.kind].secret_fields) and not c.secret
+
+
+DISCONNECTED = "Disconnected. Reconnect it (Edit) before syncing."
+
+
 async def _get(session, project_id: str, connector_id: str) -> Connector:
     c = await session.scalar(select(Connector).where(Connector.id == connector_id, Connector.project_id == project_id))
     if c is None:
@@ -119,6 +127,58 @@ async def connector_kinds(project_id: str, user: CurrentUser = Depends(get_curre
         "oauth": oauth.configured(),
         "sync_minutes": settings.CONNECTOR_SYNC_MINUTES,
     }
+
+
+@router.get("/{project_id}/code-folders")
+async def code_folders(project_id: str, path: str | None = None, user: CurrentUser = Depends(get_current_user)) -> dict:
+    """Folders on this server a "Code folder" connector can read, for the folder picker."""
+    await require_project_access(user_id=user.id, project_id=project_id, min_role="admin")
+    try:
+        return list_folders(path)
+    except ConnectorError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+CI_CACHE_SECONDS = 60
+
+
+async def _ci_status(c: Connector) -> dict:
+    """One repository's CI/CD status, cached briefly so page refreshes don't spend API quota."""
+    key = f"ci:{c.id}"
+    redis = get_redis()
+    try:
+        try:
+            if cached := await redis.get(key):
+                return json.loads(cached)
+        except Exception:
+            pass  # without Redis it's just not cached
+        out = {"connector_id": c.id, "name": c.name, "repo": c.config.get("repo"),
+               "fetched_at": datetime.now(timezone.utc).isoformat()}
+        try:
+            async with await github.client(secrets.decrypt(c.secret)) as gh:
+                out.update(await ci.status(gh, github._repo(c.config)))
+        except (ConnectorError, ValueError) as exc:
+            out.update({"runs": [], "environments": [], "errors": {"connection": str(exc)}})
+        try:
+            await redis.set(key, json.dumps(out), ex=CI_CACHE_SECONDS)
+        except Exception:
+            pass
+        return out
+    finally:
+        await redis.aclose()
+
+
+@router.get("/{project_id}/ci")
+async def ci_status(project_id: str, user: CurrentUser = Depends(get_current_user)) -> list[dict]:
+    """Latest workflow runs and what's deployed where, for each connected GitHub repository."""
+    await require_project_access(user_id=user.id, project_id=project_id)
+    await check_rate_limit(f"ci:{user.id}", limit=30)
+    async with SessionLocal() as session:
+        repos = (await session.scalars(
+            select(Connector).where(Connector.project_id == project_id, Connector.kind == "github")
+            .order_by(Connector.created_at)
+        )).all()
+    return [await _ci_status(c) for c in repos if not _disconnected(c)]
 
 
 @router.get("/{project_id}/connectors", response_model=list[ConnectorOut])
@@ -176,6 +236,7 @@ async def update_connector(
     await require_project_access(user_id=user.id, project_id=project_id, min_role="admin")
     async with SessionLocal() as session:
         c = await _get(session, project_id, connector_id)
+        was_disconnected = _disconnected(c)
         if body.config is not None or body.secret or body.grant_id:
             config = _clean_config(body.config) if body.config is not None else c.config
             if body.grant_id:
@@ -202,6 +263,10 @@ async def update_connector(
         documents = await session.scalar(select(func.count(Document.id)).where(Document.connector_id == c.id))
     if body.grant_id:
         await oauth.drop_grant(body.grant_id)
+    if was_disconnected and not _disconnected(c):
+        # Reconnected: catch up straight away.
+        await start(c.id)
+        c.status = "queued"
     return _out(c, documents)
 
 
@@ -211,6 +276,8 @@ async def test_connector(project_id: str, connector_id: str, user: CurrentUser =
     await check_rate_limit(f"connector:{user.id}", limit=10)
     async with SessionLocal() as session:
         c = await _get(session, project_id, connector_id)
+    if _disconnected(c):
+        raise HTTPException(status_code=409, detail=DISCONNECTED)
     try:
         secret = secrets.decrypt(c.secret)
     except ValueError as exc:
@@ -230,11 +297,48 @@ async def sync_connector(project_id: str, connector_id: str, user: CurrentUser =
         c = await _get(session, project_id, connector_id)
         if c.status in ("queued", "syncing"):
             raise HTTPException(status_code=409, detail="This connector is already syncing")
+        if _disconnected(c):
+            raise HTTPException(status_code=409, detail=DISCONNECTED)
     await start(connector_id)
     async with SessionLocal() as session:
         c = await _get(session, project_id, connector_id)
         documents = await session.scalar(select(func.count(Document.id)).where(Document.connector_id == c.id))
         return _out(c, documents)
+
+
+@router.post("/{project_id}/connectors/{connector_id}/disconnect")
+async def disconnect_connector(project_id: str, connector_id: str, user: CurrentUser = Depends(get_current_user)) -> dict:
+    """Deletes the saved credentials and stops syncing, but keeps what was already synced."""
+    await require_project_access(user_id=user.id, project_id=project_id, min_role="admin")
+    await check_rate_limit(f"connector:{user.id}", limit=10)
+    async with SessionLocal() as session:
+        c = await _get(session, project_id, connector_id)
+        if not SOURCES[c.kind].secret_fields:
+            raise HTTPException(status_code=422, detail="A code folder has no sign-in to disconnect. Remove it instead.")
+        if c.status == "syncing":
+            raise HTTPException(status_code=409, detail="Wait for the sync to finish, then disconnect.")
+        try:
+            secret = secrets.decrypt(c.secret)
+        except ValueError:
+            secret = {}
+        c.secret, c.auto_sync, c.status, c.progress, c.last_error = None, False, "idle", None, None
+        session.add(AuditEvent(
+            project_id=project_id, user_id=user.id, action="connector_disconnected",
+            details={"connector_id": c.id, "kind": c.kind},
+        ))
+        await session.commit()
+        await session.refresh(c)
+        documents = await session.scalar(select(func.count(Document.id)).where(Document.connector_id == c.id))
+    revoked = await oauth.revoke(c.kind, secret)
+    label = SOURCES[c.kind].label
+    if revoked:
+        message = f"Disconnected, and {label} cancelled DevLens's access."
+    elif secret.get("oauth"):
+        message = (f"Disconnected. To remove DevLens's access on {label}'s side too, "
+                   f"open {oauth.ACCESS_PAGES.get(c.kind, label)}.")
+    else:
+        message = "Disconnected. The token was deleted from DevLens; revoke it where you created it if you no longer need it."
+    return {"connector": _out(c, documents).model_dump(mode="json"), "message": message}
 
 
 @router.delete("/{project_id}/connectors/{connector_id}", status_code=204)

@@ -718,6 +718,42 @@ All under `/api/v1` (plus `GET /health`). Auth = Bearer access token unless mark
 | POST | `/projects/{id}/incidents/{iid}/events/reorder` | Set full order | member |
 | GET | `/projects/{id}/incidents/{iid}/export.md` | Markdown postmortem | viewer |
 
+### Issues from answers
+| Method | Path | Purpose | Role |
+|---|---|---|---|
+| GET | `/projects/{id}/issue-targets` | Connected GitHub repos and Jira sites | member |
+| GET | `/projects/{id}/issue-targets/{cid}/jira-projects` | Jira projects with (non-subtask) issue types | member |
+| POST | `/projects/{id}/issues/draft` | `{source_kind: debug_run|chat_message|postmortem, source_id, item}` → `{title, body, existing}` | member (chat: own conversations only) |
+| POST | `/projects/{id}/issues` | File a reviewed draft; text re-redacted; 409 on a duplicate unless `allow_duplicate` | member, 10/min |
+| GET | `/projects/{id}/issues?source_kind&source_id` | Issues filed from one answer | viewer |
+
+Table `issue_links` records each filed issue (provider, key, url) against its source and item
+(cause or action-item index, -1 for the whole thing). Audit action `issue_created`.
+
+### CI/CD
+| Method | Path | Purpose | Role |
+|---|---|---|---|
+| GET | `/projects/{id}/ci` | Per GitHub connector: `environments` (latest deploy per environment, `live` = last successful when the latest isn't), `runs` (latest 20 Actions runs, state queued/running/waiting/success/failure/cancelled/skipped), `errors` per part | viewer, 30/min, cached 60 s |
+
+GitHub syncs add `ci:<day>` documents (`source_type` `ci`) listing that day's runs and deploys.
+
+### Postmortems
+| Method | Path | Purpose | Role |
+|---|---|---|---|
+| GET | `/projects/{id}/postmortems` | List | viewer |
+| POST | `/projects/{id}/postmortems` | Create (`incident_id` drafts from its timeline; one per incident) | member, 10/min |
+| GET | `/projects/{id}/postmortems/{pid}` | One postmortem | viewer |
+| PATCH | `/projects/{id}/postmortems/{pid}` | Edit sections, action items, tags (re-indexes if published) | member |
+| POST | `/projects/{id}/postmortems/{pid}/draft` | AI-draft the empty sections (worker job `postmortem_draft`) | member, 10/min |
+| POST | `/projects/{id}/postmortems/{pid}/publish` | Index as a `postmortem` knowledge document (needs root cause + resolution) | member |
+| POST | `/projects/{id}/postmortems/{pid}/unpublish` | Remove from search | member |
+| DELETE | `/projects/{id}/postmortems/{pid}` | Delete (own; any if admin) | member |
+| POST | `/projects/{id}/postmortems/similar` | "Find a fix": matching published postmortems with cause, fix and `confidence` (strong/possible) | viewer, 30/min |
+| GET | `/projects/{id}/postmortems/{pid}/export.md` | Markdown | viewer |
+
+Drafts use Ollama's JSON mode with an example shape (a JSON schema was echoed back by the 3B
+model). A postmortem's knowledge document can't be deleted from Knowledge (409); unpublish it.
+
 ### Overview and digests
 | Method | Path | Purpose | Role |
 |---|---|---|---|
@@ -797,8 +833,11 @@ status, report, elapsed_ms}` or `error {detail}`. A retry reads the next-best pa
 yet. A verbatim quote cited to the wrong passage is re-pointed to the passage containing it.
 
 ### Connectors
-Tab: Connectors (viewers see status; members can "Sync now"; admins add, edit, test, remove).
-Kinds: Slack, GitHub, Jira Cloud, Sentry, Google Drive, Code folder. All work on free plans.
+Tab: Connectors (viewers see status; members can "Sync now"; admins add, edit, test, disconnect, remove).
+The page shows each source as a card with its logo, status, document count, last sync and how
+it's connected; adding and editing happen in a dialog over the page.
+Kinds: Slack, GitHub, Jira Cloud, Google Drive, Code folder. All work on free plans. (Sentry was
+removed.)
 Creating or editing a connector tests the credentials first and shows a specific error
 (e.g. "Slack: invite the app to #ops first"). Sync: fetch what changed (per-source cursors) →
 Privacy Gateway (with the item's people as known names, and the project's name hashes) →
@@ -806,21 +845,30 @@ chunk → embed → upsert documents keyed by (connector, external id); unchange
 content hash) are skipped; items deleted at the source are removed. Auto-sync every
 `CONNECTOR_SYNC_MINUTES` (default 60); per-item progress ("Indexing 120 of 450") while syncing.
 Tokens encrypted (Fernet) with `CONNECTOR_SECRET_KEY` or a key derived from `JWT_SECRET`.
-Removing a connector removes everything it synced. Synced documents show a "synced" badge and a
+Code folders are chosen with a folder picker (`GET /projects/{id}/code-folders?path=…`,
+admin): it lists subfolders inside `CODE_ROOTS` only (hidden and build folders left out, symlinks
+that lead outside dropped, git repositories marked); typing a path is still possible.
+Removing a connector removes everything it synced. Disconnecting (`POST …/{cid}/disconnect`,
+admin) deletes the stored credentials, turns auto-sync off and keeps the synced documents;
+sign-ins DevLens made are revoked at Slack (`auth.revoke`) and Google (`/revoke`), pasted tokens
+are only deleted. A disconnected connector can't sync (409) until it's reconnected through Edit,
+which then queues a sync. A job queued before the disconnect does nothing. Synced documents show a "synced" badge and a
 link to the source in Knowledge and in report citations; they can't be deleted one by one.
 
-New document types: `issue` (GitHub/Jira), `error` (Sentry), `commit` (one document per day of
+New document types: `issue` (GitHub/Jira), `commit` (one document per day of
 commits), `code` (one document per file).
 
 ### Connect buttons (OAuth)
 GitHub (a GitHub App), Slack ("Add to Slack"), Jira Cloud (Atlassian OAuth 2.0 3LO) and Google
 Drive (Google OAuth, `drive.readonly`) show a "Connect with…" button once the server's `.env`
-has that provider's app keys; "Use a token instead" remains. Sentry is token-only.
+has that provider's app keys; "Use a token instead" remains.
 Flow: admin clicks → `POST /projects/{id}/oauth/{provider}/start` stores a one-time state in
 Redis (10 min) and returns the provider URL → provider redirects to
 `GET /api/v1/oauth/{provider}/callback` → code exchanged server-side → tokens saved as an
-encrypted 30-minute grant bound to that user, project and provider → browser returns to
-`/oauth/return`, which reopens the Connectors form (from sessionStorage) → `GET
+encrypted 30-minute grant bound to that user, project and provider → the popup lands on
+`/oauth/return`, which hands the grant to the still-open Connectors form over a
+BroadcastChannel and closes itself (the pending sign-in is kept in localStorage so the popup can
+read it; with popups blocked, the whole page goes and `/oauth/return` reopens the form) → `GET
 /projects/{id}/oauth/grants/{grant}` shows "Signed in as …" and the choices (Slack channels as
 checkboxes; GitHub repositories; Jira sites; Drive folders) → creating the connector with
 `grant_id` consumes the grant. GitHub: signing in lists the user's installations of the app
@@ -849,7 +897,7 @@ Ollama is unreachable, or a cloud model is in use (redacted text leaves the mach
 
 New settings: `WORKER_MAX_JOBS`, `EVIDENCE_TOKEN_BUDGET`, `CONNECTOR_SECRET_KEY`,
 `CONNECTOR_SYNC_MINUTES`, `SLACK_BACKFILL_DAYS`, `CODE_ROOTS`, `CODE_MAX_FILES`,
-`CODE_MAX_FILE_BYTES`, `OAUTH_REDIRECT_BASE`, `GITHUB_APP_SLUG`, `GITHUB_APP_ID`,
+`CODE_MAX_FILE_BYTES`, `OAUTH_REDIRECT_BASE`, `SLACK_REDIRECT_BASE` (Slack-only https base), `GITHUB_APP_SLUG`, `GITHUB_APP_ID`,
 `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY_PATH`, `SLACK_CLIENT_ID`,
 `SLACK_CLIENT_SECRET`, `ATLASSIAN_CLIENT_ID`, `ATLASSIAN_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`,
 `GOOGLE_CLIENT_SECRET`.
@@ -862,6 +910,6 @@ New endpoints: `POST /projects/{id}/oauth/{provider}/start` (admin);
 `POST …/{cid}/sync` (member); `GET /system/status` (any signed-in user).
 
 ### Still planned
-Google/Microsoft sign-in to DevLens itself; creating GitHub/Jira issues from answers;
-PDF/Office files; Jira Server/Data Center; Sentry sign-in; resuming interrupted debug runs;
+Google/Microsoft sign-in to DevLens itself;
+Jira Server/Data Center; OCR for scanned PDFs; resuming interrupted debug runs;
 encrypted checkpoints.

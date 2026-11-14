@@ -12,6 +12,7 @@ from pathlib import Path
 
 import jwt
 
+from app.connectors import ci
 from app.connectors.base import ConnectorError, Http, Item, SyncResult
 from app.connectors.code import COMMIT_DAYS, commit_items, decode_source, wanted
 from app.core.config import settings
@@ -30,10 +31,20 @@ HEADERS = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "202
 
 def app_jwt() -> str:
     """Signs requests as the DevLens GitHub App itself (valid 10 minutes)."""
+    path = settings.GITHUB_APP_PRIVATE_KEY_PATH.strip()
+    if not path:
+        # Usually a process started before the setting was added: .env is only read at startup.
+        raise ConnectorError(
+            "GitHub App: GITHUB_APP_PRIVATE_KEY_PATH isn't set in this process. If it's in .env, "
+            "restart the backend and the worker (they read .env only when they start)."
+        )
     try:
-        key = Path(settings.GITHUB_APP_PRIVATE_KEY_PATH).read_text()
-    except OSError:
-        raise ConnectorError("GitHub App: the private key file (GITHUB_APP_PRIVATE_KEY_PATH) can't be read.")
+        key = Path(path).expanduser().read_text()
+    except OSError as exc:
+        raise ConnectorError(
+            f"GitHub App: the private key file can't be read ({type(exc).__name__}: {path}). "
+            "Check GITHUB_APP_PRIVATE_KEY_PATH, and that the user running DevLens can read the file."
+        )
     now = int(time.time())
     return jwt.encode({"iat": now - 60, "exp": now + 540, "iss": settings.GITHUB_APP_ID}, key, algorithm="RS256")
 
@@ -91,6 +102,18 @@ async def _pages(gh: Http, url: str, limit: int, **params):
 
 async def _issues(gh: Http, repo: str, since: str | None) -> tuple[list[Item], str | None]:
     items, latest = [], since
+    try:
+        async for issue in _issue_pages(gh, repo, since):
+            items.append(issue[0])
+            latest = issue[1]
+    except ConnectorError as exc:
+        if exc.status != 410:
+            raise
+        # Issues are turned off for this repository: nothing to read.
+    return items, latest
+
+
+async def _issue_pages(gh: Http, repo: str, since: str | None):
     params = {"state": "all", "sort": "updated", "direction": "asc", **({"since": since} if since else {})}
     async for issue in _pages(gh, f"/repos/{repo}/issues", MAX_ISSUES_PER_SYNC, **params):
         kind = "Pull request" if "pull_request" in issue else "Issue"
@@ -107,16 +130,14 @@ async def _issues(gh: Http, repo: str, since: str | None) -> tuple[list[Item], s
             async for c in _pages(gh, issue["comments_url"], MAX_COMMENTS):
                 people.add(c["user"]["login"])
                 parts.append(f"--- {c['user']['login']} on {c['created_at'][:10]}:\n{c.get('body') or ''}")
-        items.append(Item(
+        yield Item(
             external_id=f"issue:{issue['number']}",
             title=f"#{issue['number']} {issue['title']}"[:300],
             source_type="issue",
             text="\n\n".join(p for p in parts if p),
             url=issue["html_url"],
             names=sorted(people),
-        ))
-        latest = issue["updated_at"]
-    return items, latest
+        ), issue["updated_at"]
 
 
 async def _commits(gh: Http, repo: str) -> list[Item]:
@@ -162,8 +183,13 @@ async def sync(config: dict, secret: dict, cursor: dict) -> SyncResult:
         branch = config.get("branch") or info["default_branch"]
         new_cursor = dict(cursor)
         items, new_cursor["issues_since"] = await _issues(gh, repo, cursor.get("issues_since"))
-        items += await _commits(gh, repo)
         complete: tuple[str, ...] = ()
+        if await _is_empty(gh, repo):
+            # No commits yet: issues only.
+            return SyncResult(items=items, cursor=new_cursor)
+        items += await _commits(gh, repo)
+        # Workflow runs and deploys, when the token can read them.
+        items += await ci.ci_items(gh, repo)
         if config.get("index_code", True):
             head = (await gh.json(f"/repos/{repo}/commits/{branch}"))["sha"]
             # Unchanged since the last sync: nothing to read.
@@ -174,10 +200,54 @@ async def sync(config: dict, secret: dict, cursor: dict) -> SyncResult:
     return SyncResult(items=items, cursor=new_cursor, complete=complete)
 
 
+async def _is_empty(gh: Http, repo: str) -> bool:
+    try:
+        await gh.get(f"/repos/{repo}/commits", params={"per_page": 1})
+    except ConnectorError as exc:
+        if exc.status == 409:  # GitHub's answer for a repository with no commits
+            return True
+        raise
+    return False
+
+
+# What a sync reads, and the permission each needs. Seeing the repository itself proves little:
+# any token can see a public one, and GitHub App tokens don't report "permissions" on it.
+_READS = (("Issues", "issues", (410,)), ("Contents", "commits", (409,)))
+
+
 async def test(config: dict, secret: dict) -> str:
     repo = _repo(config)
+    app = bool(secret.get("installation_id"))
     async with await client(secret) as gh:
-        info = await gh.json(f"/repos/{repo}")
-        if not (info.get("permissions") or {}).get("pull", True):
-            raise ConnectorError("GitHub: the token can't read this repository.")
+        try:
+            info = await gh.json(f"/repos/{repo}")
+        except ConnectorError as exc:
+            if exc.status in (403, 404):
+                raise ConnectorError(
+                    f"GitHub: {repo} isn't visible to DevLens. "
+                    + ("Give the DevLens app access to it (Edit → Give the app access to more repositories)."
+                       if app else "Check the name, and that the token's repository access includes it."),
+                    status=exc.status,
+                )
+            raise
+        missing = []
+        for permission, path, fine in _READS:
+            try:
+                await gh.get(f"/repos/{repo}/{path}", params={"per_page": 1})
+            except ConnectorError as exc:
+                if exc.status in fine:
+                    continue  # issues turned off, or no commits yet
+                if exc.status in (401, 403, 404):
+                    missing.append(permission)
+                    continue
+                raise
+    if missing:
+        names = " and ".join(missing)
+        raise ConnectorError(
+            f"GitHub: DevLens can see {repo} but can't read its {names.lower()}. "
+            + (f"In the DevLens GitHub App's settings, set Repository permissions → {names}: Read-only. "
+               "If you changed them after installing, the installation's owner must accept the new "
+               "permissions (GitHub → Settings → Applications → Installed GitHub Apps → Configure)."
+               if app else f"Edit the token and give it read-only {names} access for this repository.")
+        )
     return f"Connected to {info['full_name']} ({'private' if info.get('private') else 'public'}, default branch {info['default_branch']})."

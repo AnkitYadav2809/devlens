@@ -23,6 +23,23 @@ def chat_model(model: str) -> ChatOllama:
 
 llm = chat_model(settings.OLLAMA_MODEL)
 
+
+@lru_cache(maxsize=4)
+def json_chat_model(model: str) -> ChatOllama:
+    """The same model constrained to valid JSON. Small models otherwise tend to echo a JSON
+    schema back instead of filling it in."""
+    return ChatOllama(
+        model=model,
+        base_url=settings.OLLAMA_BASE_URL,
+        temperature=0,
+        num_ctx=settings.OLLAMA_NUM_CTX,
+        format="json",
+        callbacks=[_usage],
+    )
+
+
+json_llm = json_chat_model(settings.OLLAMA_MODEL)
+
 _embeddings = OllamaEmbeddings(
     model=settings.OLLAMA_EMBED_MODEL,
     base_url=settings.OLLAMA_BASE_URL,

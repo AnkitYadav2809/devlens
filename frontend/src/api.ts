@@ -517,7 +517,7 @@ export type DebugEvent =
   | { event: "done"; data: DebugResult & { elapsed_ms: number } }
   | { event: "error"; data: { detail: string } };
 
-export type ConnectorKind = "slack" | "github" | "jira" | "sentry" | "gdrive" | "code";
+export type ConnectorKind = "slack" | "github" | "jira" | "gdrive" | "code";
 
 export interface Connector {
   id: string;
@@ -551,6 +551,141 @@ export interface OAuthGrant {
   multiple: boolean;
   options: { value: string; label: string; config?: Record<string, string> }[];
   install_url?: string;
+}
+
+export type Severity = "low" | "medium" | "high" | "critical";
+
+export interface ActionItem {
+  text: string;
+  done: boolean;
+}
+
+export interface Postmortem {
+  id: string;
+  incident_id: string | null;
+  title: string;
+  severity: Severity | null;
+  status: "draft" | "published";
+  summary: string | null;
+  impact: string | null;
+  root_cause: string | null;
+  resolution: string | null;
+  lessons: string | null;
+  action_items: ActionItem[];
+  tags: string[];
+  generation_status: "idle" | "running" | "done" | "error";
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  published_at: string | null;
+}
+
+export type PostmortemPatch = Partial<
+  Pick<Postmortem, "title" | "severity" | "summary" | "impact" | "root_cause" | "resolution" | "lessons" | "action_items" | "tags">
+>;
+
+/** A past postmortem like a described problem: "Find a fix". */
+export interface PostmortemMatch {
+  id: string;
+  title: string;
+  severity: Severity | null;
+  root_cause: string | null;
+  resolution: string | null;
+  action_items: ActionItem[];
+  tags: string[];
+  published_at: string | null;
+  similarity: number;
+  confidence: "strong" | "possible";
+}
+
+export type IssueSourceKind = "debug_run" | "chat_message" | "postmortem";
+
+/** What an issue is filed from: a debug run (item = cause index), a chat answer, or a postmortem (item = action item). */
+export interface IssueSource {
+  kind: IssueSourceKind;
+  id: string;
+  /** -1 for the whole thing. */
+  item: number;
+}
+
+export interface IssueLink {
+  id: string;
+  connector_id: string | null;
+  source_kind: IssueSourceKind;
+  source_id: string;
+  item: number;
+  provider: "github" | "jira";
+  key: string;
+  url: string;
+  title: string;
+  created_at: string;
+}
+
+export interface IssueTarget {
+  connector_id: string;
+  kind: "github" | "jira";
+  name: string;
+  where: string;
+}
+
+export interface JiraProject {
+  key: string;
+  name: string;
+  issue_types: string[];
+}
+
+export type RunState = "queued" | "running" | "waiting" | "success" | "failure" | "cancelled" | "skipped";
+
+export interface CiRun {
+  id: number;
+  workflow: string;
+  title: string;
+  state: RunState;
+  event: string | null;
+  branch: string | null;
+  sha: string;
+  actor: string | null;
+  started_at: string | null;
+  updated_at: string | null;
+  duration_seconds: number | null;
+  attempt: number;
+  url: string | null;
+}
+
+export interface CiEnvironment {
+  environment: string;
+  state: "success" | "failure" | "error" | "in_progress" | "queued" | "pending" | "inactive";
+  ref: string | null;
+  sha: string;
+  creator: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  description: string | null;
+  url: string | null;
+  /** When the latest deploy didn't succeed: the one that's actually live. */
+  live: { sha: string; ref: string | null; created_at: string | null } | null;
+}
+
+export interface CiStatus {
+  connector_id: string;
+  name: string;
+  repo: string;
+  fetched_at: string;
+  runs: CiRun[];
+  environments: CiEnvironment[];
+  has_workflows?: boolean;
+  errors: Partial<Record<"runs" | "deployments" | "connection", string>>;
+}
+
+export interface CodeFolders {
+  /** The folder shown; null for the list of allowed roots. */
+  path: string | null;
+  parent: string | null;
+  /** At a root, with several roots: "up" goes back to the list of them. */
+  has_root_list?: boolean;
+  is_git: boolean;
+  folders: { name: string; path: string; git: boolean }[];
+  truncated: boolean;
 }
 
 export interface SystemStatus {
@@ -646,6 +781,24 @@ export const api = {
     request<void>("DELETE", `/projects/${projectId}/incidents/${id}/events/${eventId}`),
   reorderIncidentEvents: (projectId: string, id: string, event_ids: string[]) =>
     request<void>("POST", `/projects/${projectId}/incidents/${id}/events/reorder`, { event_ids }),
+  postmortems: (projectId: string) => request<Postmortem[]>("GET", `/projects/${projectId}/postmortems`),
+  postmortem: (projectId: string, id: string) => request<Postmortem>("GET", `/projects/${projectId}/postmortems/${id}`),
+  createPostmortem: (projectId: string, body: { incident_id?: string; title?: string; severity?: Severity | null }) =>
+    request<Postmortem>("POST", `/projects/${projectId}/postmortems`, body),
+  updatePostmortem: (projectId: string, id: string, patch: PostmortemPatch) =>
+    request<Postmortem>("PATCH", `/projects/${projectId}/postmortems/${id}`, patch),
+  draftPostmortem: (projectId: string, id: string) =>
+    request<Postmortem>("POST", `/projects/${projectId}/postmortems/${id}/draft`),
+  publishPostmortem: (projectId: string, id: string) =>
+    request<Postmortem>("POST", `/projects/${projectId}/postmortems/${id}/publish`),
+  unpublishPostmortem: (projectId: string, id: string) =>
+    request<Postmortem>("POST", `/projects/${projectId}/postmortems/${id}/unpublish`),
+  deletePostmortem: (projectId: string, id: string) =>
+    request<void>("DELETE", `/projects/${projectId}/postmortems/${id}`),
+  findFix: (projectId: string, problem: string) =>
+    request<PostmortemMatch[]>("POST", `/projects/${projectId}/postmortems/similar`, { problem }),
+  postmortemMarkdown: async (projectId: string, id: string) =>
+    (await send("GET", `/projects/${projectId}/postmortems/${id}/export.md`)).text(),
   incidentMarkdown: async (projectId: string, id: string) =>
     (await send("GET", `/projects/${projectId}/incidents/${id}/export.md`)).text(),
   forgotPassword: (email: string) => request<void>("POST", "/auth/forgot-password", { email }),
@@ -743,6 +896,42 @@ export const api = {
 
   connectorKinds: (projectId: string) => request<ConnectorKinds>("GET", `/projects/${projectId}/connector-kinds`),
   connectors: (projectId: string) => request<Connector[]>("GET", `/projects/${projectId}/connectors`),
+  issueTargets: (projectId: string) => request<IssueTarget[]>("GET", `/projects/${projectId}/issue-targets`),
+  jiraProjects: (projectId: string, connectorId: string) =>
+    request<JiraProject[]>("GET", `/projects/${projectId}/issue-targets/${connectorId}/jira-projects`),
+  draftIssue: (projectId: string, source: IssueSource) =>
+    request<{ title: string; body: string; existing: IssueLink[] }>("POST", `/projects/${projectId}/issues/draft`, {
+      source_kind: source.kind,
+      source_id: source.id,
+      item: source.item,
+    }),
+  createIssue: (
+    projectId: string,
+    source: IssueSource,
+    issue: {
+      connector_id: string;
+      title: string;
+      body: string;
+      labels: string[];
+      jira_project?: string;
+      jira_issue_type?: string;
+      allow_duplicate?: boolean;
+    },
+  ) =>
+    request<IssueLink>("POST", `/projects/${projectId}/issues`, {
+      source_kind: source.kind,
+      source_id: source.id,
+      item: source.item,
+      ...issue,
+    }),
+  issueLinks: (projectId: string, kind: IssueSourceKind, id: string) =>
+    request<IssueLink[]>("GET", `/projects/${projectId}/issues?source_kind=${kind}&source_id=${encodeURIComponent(id)}`),
+  ci: (projectId: string) => request<CiStatus[]>("GET", `/projects/${projectId}/ci`),
+  codeFolders: (projectId: string, path?: string | null) =>
+    request<CodeFolders>(
+      "GET",
+      `/projects/${projectId}/code-folders${path ? `?path=${encodeURIComponent(path)}` : ""}`,
+    ),
   createConnector: (
     projectId: string,
     body: {
@@ -769,6 +958,8 @@ export const api = {
     request<{ message: string }>("POST", `/projects/${projectId}/connectors/${id}/test`),
   syncConnector: (projectId: string, id: string) =>
     request<Connector>("POST", `/projects/${projectId}/connectors/${id}/sync`),
+  disconnectConnector: (projectId: string, id: string) =>
+    request<{ connector: Connector; message: string }>("POST", `/projects/${projectId}/connectors/${id}/disconnect`),
   deleteConnector: (projectId: string, id: string) =>
     request<void>("DELETE", `/projects/${projectId}/connectors/${id}`),
   oauthStart: (projectId: string, provider: ConnectorKind) =>

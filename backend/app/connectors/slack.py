@@ -22,6 +22,12 @@ _CHANNEL = re.compile(r"<#[A-Z0-9]+\|([^>]*)>")
 _LINK = re.compile(r"<(https?://[^|>]+)(?:\|([^>]*))?>")
 
 
+class SlackRefused(ConnectorError):
+    def __init__(self, error: str) -> None:
+        super().__init__(f"Slack: {error}.")
+        self.error = error
+
+
 class Slack:
     def __init__(self, token: str) -> None:
         self.http = Http("Slack", base_url=API, headers={"Authorization": f"Bearer {token}"})
@@ -32,10 +38,14 @@ class Slack:
     async def __aexit__(self, *exc) -> None:
         await self.http.__aexit__(*exc)
 
-    async def call(self, method: str, **params) -> dict:
-        data = (await self.http.get(method, params=params)).json()
+    async def call(self, method: str, *, post: bool = False, **params) -> dict:
+        response = await (self.http.request("POST", method, data=params) if post else self.http.get(method, params=params))
+        data = response.json()
         if not data.get("ok"):
             error = data.get("error", "unknown_error")
+            if post:
+                # Callers of write methods decide what a refusal means.
+                raise SlackRefused(error)
             hints = {
                 "invalid_auth": "the token is invalid",
                 "not_in_channel": "the app isn't in that channel: /invite it there",
@@ -93,6 +103,32 @@ async def _channels(slack: Slack, wanted: list[str]) -> list[dict]:
     return found
 
 
+async def _join(slack: Slack, channels: list[dict]) -> None:
+    """Joins the chosen public channels the app isn't in yet; private ones need an /invite.
+
+    Needs the channels:join scope. Without it (connected before DevLens asked for it), the admin
+    is told to invite the app or reconnect.
+    """
+    outside = [c for c in channels if not c.get("is_member")]
+    blocked: list[str] = []
+    no_scope = False
+    for c in outside:
+        if c.get("is_private"):
+            blocked.append(c["name"])
+            continue
+        try:
+            await slack.call("conversations.join", post=True, channel=c["id"])
+            c["is_member"] = True
+        except SlackRefused as exc:
+            no_scope = no_scope or exc.error == "missing_scope"
+            blocked.append(c["name"])
+    if blocked:
+        names = ", ".join(f"#{n}" for n in blocked)
+        hint = (" (or reconnect Slack: Edit → Sign in again, so DevLens can join public channels itself)"
+                if no_scope else "")
+        raise ConnectorError(f"Slack: invite the app to {names} first: type /invite @your-app in each{hint}.")
+
+
 def _line(message: dict, users: dict[str, str], tz) -> str:
     when = datetime.fromtimestamp(float(message["ts"]), tz).strftime("%H:%M")
     who = users.get(message.get("user", ""), message.get("username") or (message.get("bot_profile") or {}).get("name") or "bot")
@@ -106,7 +142,9 @@ async def sync(config: dict, secret: dict, cursor: dict) -> SyncResult:
     async with Slack(secret.get("token", "")) as slack:
         users = await _users(slack)
         new_cursor = dict(cursor)
-        for channel in await _channels(slack, config.get("channels", [])):
+        channels = await _channels(slack, config.get("channels", []))
+        await _join(slack, channels)
+        for channel in channels:
             last = cursor.get(channel["id"])
             start = (
                 datetime.fromtimestamp(float(last), tz) - timedelta(days=REREAD_DAYS)
@@ -152,7 +190,5 @@ async def test(config: dict, secret: dict) -> str:
     async with Slack(secret.get("token", "")) as slack:
         team = (await slack.call("auth.test")).get("team", "the workspace")
         channels = await _channels(slack, config.get("channels", []))
-        not_member = [c["name"] for c in channels if not c.get("is_member")]
-        if not_member:
-            raise ConnectorError("Slack: invite the app to " + ", ".join(f"#{n}" for n in not_member) + " first.")
+        await _join(slack, channels)
     return f"Connected to {team}: {len(channels)} channel(s) ready."

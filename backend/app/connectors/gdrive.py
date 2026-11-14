@@ -9,6 +9,7 @@ import time
 
 import jwt
 
+from app.knowledge import extract
 from app.connectors.base import ConnectorError, Http, Item, SyncResult
 from app.connectors.tokens import refresh_google
 from app.core.config import settings
@@ -91,31 +92,54 @@ async def _list(drive: Http, folder: str, depth: int = 0):
 async def sync(config: dict, secret: dict, cursor: dict) -> SyncResult:
     folder = _folder_id(config)
     modified = dict(cursor.get("modified") or {})
-    items, present = [], set()
+    # Files that couldn't be read: {id: [modifiedTime, reason]}. Not retried until they change.
+    unreadable = dict(cursor.get("unreadable") or {})
+    still_unreadable: dict[str, list[str]] = {}
+    items, present, skipped = [], set(), []
     async with await client(secret) as drive:
         async for f in _list(drive, folder):
             if len(present) >= MAX_FILES:
                 break
+            document = extract.kind_of(f["name"], f["mimeType"])
             if f["mimeType"] in EXPORTS:
                 url, params = f"/files/{f['id']}/export", {"mimeType": EXPORTS[f["mimeType"]]}
-            elif f["mimeType"] in DOWNLOADS or f["name"].endswith((".md", ".txt", ".log")):
-                if int(f.get("size") or 0) > settings.IMPORT_MAX_BYTES:
+            elif document or f["mimeType"] in DOWNLOADS or f["name"].endswith((".md", ".txt", ".log")):
+                limit = settings.DOCUMENT_MAX_BYTES if document else settings.IMPORT_MAX_BYTES
+                if int(f.get("size") or 0) > limit:
+                    skipped.append(f"{f['name'][:60]}: larger than {limit // 1_000_000} MB")
                     continue
                 url, params = f"/files/{f['id']}", {"alt": "media", "supportsAllDrives": "true"}
             else:
-                continue  # PDFs, images and Office files aren't read yet
+                continue  # images, videos, old .doc/.xls/.ppt and other formats aren't read
+            failed = unreadable.get(f["id"])
+            if failed and failed[0] == f["modifiedTime"]:
+                still_unreadable[f["id"]] = failed
+                skipped.append(f"{f['name'][:60]}: {failed[1]}")
+                continue
             present.add(f["id"])
             if modified.get(f["id"]) == f["modifiedTime"]:
                 continue
-            text = (await drive.get(url, params=params)).content.decode("utf-8", "replace")
+            data = (await drive.get(url, params=params)).content
+            if document:
+                try:
+                    text = await extract.extract_document(document, data)
+                except extract.ExtractError as exc:
+                    # Not "present": an older readable version of it is removed rather than kept stale.
+                    present.discard(f["id"])
+                    still_unreadable[f["id"]] = [f["modifiedTime"], str(exc)[:200]]
+                    skipped.append(f"{f['name'][:60]}: {exc}")
+                    continue
+            else:
+                text = data.decode("utf-8", "replace")
             items.append(Item(
                 external_id=f"gdrive:{f['id']}", title=f["name"][:300],
                 source_type="doc", text=text[: settings.IMPORT_MAX_BYTES], url=f.get("webViewLink"),
             ))
             modified[f["id"]] = f["modifiedTime"]
     # Unchanged files aren't re-read, so tell the sync which ones still exist.
-    return SyncResult(items=items, cursor={**cursor, "modified": {k: v for k, v in modified.items() if k in present}},
-                      complete=("gdrive:",), keep={f"gdrive:{i}" for i in present})
+    return SyncResult(items=items, cursor={**cursor, "modified": {k: v for k, v in modified.items() if k in present},
+                                           "unreadable": still_unreadable},
+                      complete=("gdrive:",), keep={f"gdrive:{i}" for i in present}, skipped=skipped)
 
 
 async def test(config: dict, secret: dict) -> str:

@@ -1,4 +1,5 @@
 import {
+  BookOpenCheck,
   AlertOctagon,
   ArrowDown,
   ArrowUp,
@@ -257,6 +258,8 @@ function IncidentDetail({ projectId, incidentId, role }: { projectId: string; in
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  // The postmortem written from this incident, if there is one.
+  const [postmortemId, setPostmortemId] = useState<string | null | undefined>(undefined);
   const canEdit = atLeast(role, "member");
 
   const load = useCallback(
@@ -266,7 +269,11 @@ function IncidentDetail({ projectId, incidentId, role }: { projectId: string; in
   useEffect(() => {
     load();
     api.listDocuments(projectId).then(setDocuments, () => {});
-  }, [load, projectId]);
+    api.postmortems(projectId).then(
+      (pms) => setPostmortemId(pms.find((p) => p.incident_id === incidentId)?.id ?? null),
+      () => setPostmortemId(null),
+    );
+  }, [load, projectId, incidentId]);
 
   // Poll while the timeline is being built.
   useEffect(() => {
@@ -359,6 +366,28 @@ function IncidentDetail({ projectId, incidentId, role }: { projectId: string; in
                 <RefreshCw size={15} /> Rebuild timeline
               </button>
             </>
+          )}
+          {postmortemId ? (
+            <Link to={`/projects/${projectId}/postmortems/${postmortemId}`} className="button-link secondary">
+              <BookOpenCheck size={15} /> Open postmortem
+            </Link>
+          ) : (
+            canEdit &&
+            postmortemId === null && (
+              <button
+                className="secondary"
+                disabled={building}
+                title={building ? "Wait for the timeline to finish" : "Drafts a postmortem from this timeline"}
+                onClick={() =>
+                  run(async () => {
+                    const pm = await api.createPostmortem(projectId, { incident_id: incidentId });
+                    navigate(`/projects/${projectId}/postmortems/${pm.id}`);
+                  })
+                }
+              >
+                <BookOpenCheck size={15} /> Write postmortem
+              </button>
+            )
           )}
           <button className="secondary" onClick={copyMarkdown}>
             <ClipboardCopy size={15} /> Copy as Markdown

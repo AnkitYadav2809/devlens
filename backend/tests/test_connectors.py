@@ -2,7 +2,7 @@ import re
 
 import pytest
 
-from app.connectors import code, jira, secrets, sentry, slack
+from app.connectors import code, jira, secrets, slack
 from app.connectors.base import ConnectorError, Item
 from app.connectors.sync import content_hash, prepare
 
@@ -99,23 +99,6 @@ async def test_jira_rich_text_and_jql():
         await jira._client({"site": "not a url"}, {})
 
 
-def test_sentry_stack_trace_reads_like_a_traceback():
-    event = {"entries": [{"type": "exception", "data": {"values": [{
-        "type": "TimeoutError", "value": "pool exhausted",
-        "stacktrace": {"frames": [
-            {"filename": "site-packages/sqlalchemy/pool.py", "lineNo": 10, "function": "get", "inApp": False},
-            {"filename": "app/db.py", "lineNo": 42, "function": "connect", "inApp": True,
-             "context": [[41, "  # x"], [42, "  return pool.get(timeout=1)"]]},
-        ]},
-    }]}}]}
-    assert sentry.stack_text(event) == (
-        "TimeoutError: pool exhausted\n"
-        "  at site-packages/sqlalchemy/pool.py:10 in get (library)\n"
-        "  at app/db.py:42 in connect\n"
-        "      > return pool.get(timeout=1)"
-    )
-
-
 def test_code_folders_need_an_allowed_root(monkeypatch, tmp_path):
     monkeypatch.setattr(code.settings, "CODE_ROOTS", "")
     with pytest.raises(ConnectorError, match="turned off"):
@@ -139,3 +122,175 @@ async def test_folder_sync_lists_code_and_skips_the_rest(monkeypatch, tmp_path):
     result = await code.sync_folder({"path": str(tmp_path)}, {}, {})
     assert [i.external_id for i in result.items] == ["code:app/main.py"]
     assert result.complete == ("code:",)
+
+
+def test_errors_carry_the_services_own_reason():
+    import httpx
+    from app.connectors.base import describe_status
+    google = httpx.Response(403, json={"error": {"code": 403, "message": "Google Drive API has not been used in project 1 before or it is disabled."}})
+    assert "Drive API has not been used" in describe_status(google, "Google Drive")
+    jira = httpx.Response(404, json={"errorMessages": ["Issue does not exist"]})
+    assert "Issue does not exist" in describe_status(jira, "Jira")
+    assert describe_status(httpx.Response(500, text="<html>"), "X") == "X returned an error (500)."
+
+
+def _fake_github(monkeypatch, routes: dict):
+    """GitHub answering each path with (status, json); anything else is a 404."""
+    import httpx
+    from app.connectors import github
+    from app.connectors.base import Http
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        status, body = routes.get(request.url.path, (404, {"message": "Not Found"}))
+        return httpx.Response(status, json=body)
+
+    async def client(secret):
+        http = Http("GitHub", base_url="https://api.github.com")
+        http.client = httpx.AsyncClient(base_url="https://api.github.com", transport=httpx.MockTransport(handle))
+        return http
+    monkeypatch.setattr(github, "client", client)
+    return github
+
+
+REPO_INFO = {"full_name": "acme/api", "private": True, "default_branch": "main",
+             # What GitHub App installation tokens get: no say on "pull".
+             "permissions": {"admin": False, "push": False, "pull": False}}
+
+
+async def test_github_app_tokens_pass_when_they_can_read_what_a_sync_reads(monkeypatch):
+    github = _fake_github(monkeypatch, {
+        "/repos/acme/api": (200, REPO_INFO),
+        "/repos/acme/api/issues": (200, []),
+        "/repos/acme/api/commits": (200, []),
+    })
+    assert "Connected to acme/api" in await github.test({"repo": "acme/api"}, {"installation_id": 1})
+
+
+async def test_github_names_the_missing_permission(monkeypatch):
+    github = _fake_github(monkeypatch, {
+        "/repos/acme/api": (200, REPO_INFO),
+        "/repos/acme/api/issues": (403, {"message": "Resource not accessible by integration"}),
+        "/repos/acme/api/commits": (200, []),
+    })
+    with pytest.raises(ConnectorError, match="can't read its issues.*Issues: Read-only.*accept the new permissions"):
+        await github.test({"repo": "acme/api"}, {"installation_id": 1})
+    with pytest.raises(ConnectorError, match="give it read-only Issues"):
+        await github.test({"repo": "acme/api"}, {"token": "github_pat_x"})
+
+
+async def test_github_hidden_repository_says_how_to_grant_it(monkeypatch):
+    github = _fake_github(monkeypatch, {})
+    with pytest.raises(ConnectorError, match="isn't visible.*more repositories"):
+        await github.test({"repo": "acme/api"}, {"installation_id": 1})
+
+
+async def test_github_empty_repository_without_issues_still_connects_and_syncs(monkeypatch):
+    github = _fake_github(monkeypatch, {
+        "/repos/acme/api": (200, REPO_INFO),
+        "/repos/acme/api/issues": (410, {"message": "Issues are disabled for this repo"}),
+        "/repos/acme/api/commits": (409, {"message": "Git Repository is empty."}),
+    })
+    assert "Connected" in await github.test({"repo": "acme/api"}, {"installation_id": 1})
+    result = await github.sync({"repo": "acme/api"}, {"installation_id": 1}, {})
+    assert result.items == []
+
+
+def test_folder_picker_stays_inside_code_roots(monkeypatch, tmp_path):
+    root = tmp_path / "code"
+    (root / "api" / ".git").mkdir(parents=True)
+    (root / "web" / "node_modules").mkdir(parents=True)
+    (root / ".hidden").mkdir()
+    (root / "notes.txt").write_text("x")
+    outside = tmp_path / "secret"
+    outside.mkdir()
+    (root / "escape").symlink_to(outside)
+    monkeypatch.setattr(code.settings, "CODE_ROOTS", str(root))
+
+    top = code.list_folders(None)
+    assert top["path"] == str(root) and top["parent"] is None
+    assert [(f["name"], f["git"]) for f in top["folders"]] == [("api", True), ("web", False)]
+    web = code.list_folders(str(root / "web"))
+    assert web["folders"] == [] and web["parent"] == str(root)
+    for bad in (str(tmp_path), str(outside), str(root / "escape"), str(root / ".." / "secret")):
+        with pytest.raises(ConnectorError, match="outside"):
+            code.list_folders(bad)
+    with pytest.raises(ConnectorError, match="Choose a folder"):
+        code.check_folder("  ")
+
+
+def test_folder_picker_lists_roots_when_there_are_several(monkeypatch, tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    monkeypatch.setattr(code.settings, "CODE_ROOTS", f"{tmp_path / 'a'},{tmp_path / 'b'}")
+    top = code.list_folders("")
+    assert top["path"] is None and [f["path"] for f in top["folders"]] == [str(tmp_path / "a"), str(tmp_path / "b")]
+    assert code.list_folders(str(tmp_path / "a"))["has_root_list"] is True
+
+
+def test_disconnected_means_no_saved_credentials_for_a_source_that_needs_them():
+    import inspect
+    from app.api.v1 import connectors as api
+    from app.db.models import Connector
+
+    # A plain function: an async one returns a (truthy) coroutine and blocks every Test and Sync.
+    assert not inspect.iscoroutinefunction(api._disconnected)
+    assert api._disconnected(Connector(kind="code", secret=None)) is False
+    assert api._disconnected(Connector(kind="slack", secret=None)) is True
+    assert api._disconnected(Connector(kind="slack", secret=secrets.encrypt({"token": "x"}))) is False
+
+
+def _fake_slack(monkeypatch, channels: list[dict], join_error: str | None = None):
+    import httpx
+    calls = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        method = request.url.path.rsplit("/", 1)[-1]
+        calls.append((request.method, method))
+        if method == "auth.test":
+            return httpx.Response(200, json={"ok": True, "team": "Acme"})
+        if method == "conversations.list":
+            return httpx.Response(200, json={"ok": True, "channels": channels})
+        if method == "conversations.join":
+            return httpx.Response(200, json={"ok": False, "error": join_error} if join_error else {"ok": True})
+        return httpx.Response(200, json={"ok": False, "error": "unknown_method"})
+
+    real_init = slack.Slack.__init__
+
+    def init(self, token):
+        real_init(self, token)
+        self.http.client = httpx.AsyncClient(base_url=slack.API, transport=httpx.MockTransport(handle))
+    monkeypatch.setattr(slack.Slack, "__init__", init)
+    return calls
+
+
+async def test_slack_joins_the_public_channels_it_was_given(monkeypatch):
+    calls = _fake_slack(monkeypatch, [
+        {"id": "C1", "name": "social", "is_private": False, "is_member": False},
+        {"id": "C2", "name": "ops", "is_private": False, "is_member": True},
+    ])
+    assert await slack.test({"channels": ["#social", "#ops"]}, {"token": "xoxb"}) == "Connected to Acme: 2 channel(s) ready."
+    assert ("POST", "conversations.join") in calls and calls.count(("POST", "conversations.join")) == 1
+
+
+async def test_slack_private_channels_still_need_an_invite(monkeypatch):
+    _fake_slack(monkeypatch, [{"id": "G1", "name": "secret", "is_private": True, "is_member": False}])
+    with pytest.raises(ConnectorError, match=r"invite the app to #secret first") as exc:
+        await slack.test({"channels": ["#secret"]}, {"token": "xoxb"})
+    assert "reconnect" not in str(exc.value)
+
+
+async def test_slack_without_the_join_scope_says_to_reconnect(monkeypatch):
+    _fake_slack(monkeypatch, [{"id": "C1", "name": "social", "is_private": False, "is_member": False}],
+                join_error="missing_scope")
+    with pytest.raises(ConnectorError, match=r"#social.*reconnect Slack"):
+        await slack.test({"channels": ["#social"]}, {"token": "xoxb"})
+
+
+def test_github_app_key_errors_say_what_to_fix(monkeypatch, tmp_path):
+    from app.connectors import github
+    monkeypatch.setattr(github.settings, "GITHUB_APP_PRIVATE_KEY_PATH", "")
+    with pytest.raises(ConnectorError, match="isn't set in this process.*restart"):
+        github.app_jwt()
+    monkeypatch.setattr(github.settings, "GITHUB_APP_PRIVATE_KEY_PATH", str(tmp_path / "missing.pem"))
+    with pytest.raises(ConnectorError, match="FileNotFoundError.*missing.pem"):
+        github.app_jwt()

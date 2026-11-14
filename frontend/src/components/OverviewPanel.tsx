@@ -2,6 +2,7 @@ import { AlertOctagon, BookOpen, Database, HelpCircle, Loader2, Mail, Send, Sire
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
+import { DeploymentsCard } from "./CiStatus";
 import { api, atLeast, type Digest, type Overview, type Role } from "../api";
 import { ChartCard, Kpi, Legend, StackedBarChart, fmtCompact, fmtDay, fmtInt, fmtMoney, fmtPct } from "./charts";
 import Redacted from "./Redacted";
@@ -189,6 +190,8 @@ export default function OverviewPanel({ projectId, role }: { projectId: string; 
           hint={share !== null ? `${fmtPct(share)} of budget` : `${fmtCompact(budget.month_tokens)} tokens`}
         />
       </div>
+
+      <DeploymentsCard projectId={projectId} />
 
       <ChartCard
         title="Questions per day"

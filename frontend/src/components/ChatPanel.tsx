@@ -21,7 +21,8 @@ import {
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
-import { api, type ChatEvent, type ChatMessage, type ChatStep, type Citation, type Role } from "../api";
+import { api, atLeast, type ChatEvent, type ChatMessage, type ChatStep, type Citation, type IssueLink, type Role } from "../api";
+import { IssueButton } from "./Issues";
 import { useAuth } from "../auth";
 import FeedbackButtons from "./FeedbackButtons";
 import Redacted from "./Redacted";
@@ -207,6 +208,7 @@ function AssistantMessage({
   busy,
   onAsk,
   onRegenerate,
+  canFile,
 }: {
   projectId: string;
   message: UiMessage;
@@ -214,7 +216,10 @@ function AssistantMessage({
   busy: boolean;
   onAsk: (q: string) => void;
   onRegenerate: () => void;
+  /** Members and admins can file an issue from an answer. */
+  canFile: boolean;
 }) {
+  const [issues, setIssues] = useState<IssueLink[]>([]);
   const [text, typing] = useTypewriter(message.content, Boolean(message.animate));
   const [openCite, setOpenCite] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
@@ -302,6 +307,14 @@ function AssistantMessage({
                 {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? "Copied" : "Copy"}
               </button>
             )}
+            {canFile && message.content && !message.id.startsWith("draft-") && (
+              <IssueButton
+                projectId={projectId}
+                source={{ kind: "chat_message", id: message.id, item: -1 }}
+                links={issues}
+                onCreated={(l) => setIssues((ls) => [...ls, l])}
+              />
+            )}
             {isLast && (
               <button onClick={onRegenerate} disabled={busy}>
                 <RotateCcw size={14} /> Regenerate
@@ -363,6 +376,7 @@ const STARTERS = [
 export default function ChatPanel({
   projectId,
   projectName,
+  role,
 }: {
   projectId: string;
   projectName: string;
@@ -609,6 +623,7 @@ export default function ChatPanel({
                     busy={busy}
                     onAsk={send}
                     onRegenerate={regenerate}
+                    canFile={atLeast(role, "member")}
                   />
                 ),
               )}

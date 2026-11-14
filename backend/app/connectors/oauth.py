@@ -29,7 +29,9 @@ GRANT_TTL_SECONDS = 1800
 
 
 def redirect_uri(provider: str) -> str:
-    base = (settings.OAUTH_REDIRECT_BASE or settings.FRONTEND_URL).rstrip("/")
+    # Slack alone insists on https, so it can go through a tunnel while the rest stay on localhost.
+    slack = settings.SLACK_REDIRECT_BASE if provider == "slack" else ""
+    base = (slack or settings.OAUTH_REDIRECT_BASE or settings.FRONTEND_URL).rstrip("/")
     return f"{base}/api/v1/oauth/{provider}/callback"
 
 
@@ -102,7 +104,8 @@ async def _github_options(secret: dict) -> dict:
 
 # Slack: "Add to Slack" installs the app in the workspace and returns a bot token.
 
-SLACK_SCOPES = "channels:history,channels:read,groups:history,groups:read,users:read"
+# channels:join lets the app add itself to the public channels an admin picks.
+SLACK_SCOPES = "channels:history,channels:read,channels:join,groups:history,groups:read,users:read"
 
 
 def _slack_authorize(state: str) -> str:
@@ -129,15 +132,17 @@ async def _slack_options(secret: dict) -> dict:
         async for c in s.pages("conversations.list", "channels", 2000,
                                types="public_channel,private_channel", exclude_archived="true"):
             note = " (private)" if c.get("is_private") else ""
-            if not c.get("is_member"):
-                note += " · invite the app first" if c.get("is_private") else ""
+            if not c.get("is_member") and c.get("is_private"):
+                # Public channels are joined automatically; private ones need an /invite.
+                note += " · invite the app first"
             options.append({"value": f"#{c['name']}", "label": f"#{c['name']}{note}"})
     return {"field": "channels", "multiple": True, "options": sorted(options, key=lambda o: o["value"])}
 
 
 # Jira Cloud: Atlassian OAuth 2.0 (3LO). Tokens expire hourly and refresh tokens rotate.
 
-ATLASSIAN_SCOPES = "read:jira-work read:jira-user offline_access"
+# write:jira-work is only used when someone files an issue from DevLens (and confirms it).
+ATLASSIAN_SCOPES = "read:jira-work write:jira-work read:jira-user offline_access"
 
 
 def _jira_authorize(state: str) -> str:
@@ -191,6 +196,10 @@ async def _google_exchange(params: dict) -> tuple[dict, str]:
             "client_secret": settings.GOOGLE_CLIENT_SECRET, "code": params.get("code", ""),
             "redirect_uri": redirect_uri("gdrive"),
         })).json()
+        if "drive.readonly" not in data.get("scope", ""):
+            # Google lets people untick individual permissions on its consent screen.
+            raise ConnectorError("DevLens wasn't given access to Google Drive. Connect again and tick "
+                                 "\"See and download all your Google Drive files\".")
         if not data.get("refresh_token"):
             raise ConnectorError("Google didn't return offline access. Remove DevLens from your Google account's "
                                  "third-party access and connect again.")
@@ -285,3 +294,38 @@ async def finish_secret(provider: str, secret: dict, config: dict) -> dict:
         secret = {"installation_id": repos[repo]}
     # Slack's bot tokens look like pasted ones, so record how this one was obtained.
     return {**secret, "oauth": True}
+
+
+# --- Disconnecting -----------------------------------------------------------------------------
+
+# Where people can see and remove DevLens's access themselves.
+ACCESS_PAGES = {
+    "github": "GitHub → Settings → Applications → Installed GitHub Apps",
+    "jira": "id.atlassian.com → Connected apps",
+    "gdrive": "myaccount.google.com/permissions",
+    "slack": "Slack → Manage apps",
+}
+
+
+async def revoke(kind: str, secret: dict) -> bool:
+    """Best effort: cancels tokens DevLens got by signing in. Returns whether the provider confirmed.
+
+    Pasted tokens aren't revoked: they belong to whoever made them and may be used elsewhere.
+    GitHub App installations and Atlassian consents can only be removed by the person, on the
+    provider's own page.
+    """
+    if not secret.get("oauth"):
+        return False
+    try:
+        async with Http(kind) as http:
+            if kind == "slack" and secret.get("token"):
+                data = (await http.request("POST", "https://slack.com/api/auth.revoke",
+                                           headers={"Authorization": f"Bearer {secret['token']}"})).json()
+                return bool(data.get("ok"))
+            if kind == "gdrive" and (secret.get("refresh_token") or secret.get("access_token")):
+                await http.request("POST", "https://oauth2.googleapis.com/revoke",
+                                   data={"token": secret.get("refresh_token") or secret["access_token"]})
+                return True
+    except ConnectorError:
+        pass  # Already revoked, or the provider is unreachable: the stored copy is deleted either way.
+    return False

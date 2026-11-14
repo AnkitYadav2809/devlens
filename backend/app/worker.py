@@ -16,6 +16,7 @@ from app.core.maintenance import run_retention
 from app.digests import service as digests
 from app.evals import service as evals
 from app.incidents import service as incidents
+from app.postmortems import service as postmortems
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 # arq logs its own job lines; don't print them twice.
@@ -35,6 +36,10 @@ async def shutdown(ctx: dict) -> None:
 
 async def incident_timeline(ctx: dict, incident_id: str) -> None:
     await incidents.generate(incident_id)
+
+
+async def postmortem_draft(ctx: dict, postmortem_id: str) -> None:
+    await postmortems.draft(postmortem_id)
 
 
 async def digest(ctx: dict, digest_id: str) -> None:
@@ -65,6 +70,7 @@ class WorkerSettings:
     redis_settings = jobs.redis_settings()
     functions = [
         func(incident_timeline, timeout=2 * HOUR),
+        func(postmortem_draft, timeout=HOUR),
         func(digest, timeout=HOUR),
         func(eval_run, timeout=3 * HOUR),
         # Indexing a large repository on CPU embeddings can take a while.

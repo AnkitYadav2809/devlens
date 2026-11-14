@@ -19,6 +19,10 @@ cryptography
 langchain-core
 langchain-ollama
 langchain-text-splitters
+pypdf
+python-docx
+openpyxl
+python-pptx
 langgraph
 langgraph-checkpoint-postgres
 presidio-analyzer

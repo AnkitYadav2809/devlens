@@ -50,3 +50,13 @@ class DigestExtraction(BaseModel):
     issues: list[DigestItem] = Field(default_factory=list)
     decisions: list[DigestItem] = Field(default_factory=list)
     open_questions: list[DigestItem] = Field(default_factory=list)
+
+
+class PostmortemDraft(BaseModel):
+    summary: str = ""
+    impact: str = ""
+    root_cause: str = ""
+    resolution: str = ""
+    lessons: str = ""
+    action_items: list[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)

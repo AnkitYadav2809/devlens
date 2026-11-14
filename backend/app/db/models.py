@@ -98,13 +98,13 @@ class Document(Base):
 
 
 class Connector(Base):
-    """A source DevLens syncs from: Slack, GitHub, Jira, Sentry, Google Drive or a local code folder."""
+    """A source DevLens syncs from: Slack, GitHub, Jira, Google Drive or a local code folder."""
 
     __tablename__ = "connectors"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
-    kind: Mapped[str] = mapped_column(String(32))  # slack | github | jira | sentry | gdrive | code
+    kind: Mapped[str] = mapped_column(String(32))  # slack | github | jira | gdrive | code
     name: Mapped[str] = mapped_column(String(200))
     # Non-secret settings: channels, repository, JQL, folder.
     config: Mapped[dict] = mapped_column(JSONB, default=dict)
@@ -443,3 +443,64 @@ class EmailChangeToken(Base):
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Postmortem(Base):
+    """What happened, why, how it was fixed, and what to do so it doesn't happen again.
+
+    Published postmortems are mirrored into a knowledge document (source_type "postmortem"),
+    so Chat and Debug cite them and "Find a fix" can match new problems against them.
+    Every text field is sanitized before it's stored.
+    """
+
+    __tablename__ = "postmortems"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    # The incident it was written from, if any; one postmortem per incident.
+    incident_id: Mapped[str | None] = mapped_column(
+        ForeignKey("incidents.id", ondelete="SET NULL"), nullable=True, unique=True
+    )
+    title: Mapped[str] = mapped_column(String(200))
+    severity: Mapped[str | None] = mapped_column(String(16), nullable=True)  # low | medium | high | critical
+    status: Mapped[str] = mapped_column(String(16), default="draft")  # draft | published
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    impact: Mapped[str | None] = mapped_column(Text, nullable=True)
+    root_cause: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resolution: Mapped[str | None] = mapped_column(Text, nullable=True)
+    lessons: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # [{"text": "...", "done": false}]
+    action_items: Mapped[list] = mapped_column(JSONB, default=list)
+    # Services or components involved, for matching ("checkout", "postgres").
+    tags: Mapped[list] = mapped_column(JSONB, default=list)
+    # The knowledge document a published postmortem is searchable as.
+    document_id: Mapped[str | None] = mapped_column(
+        ForeignKey("documents.id", ondelete="SET NULL"), nullable=True
+    )
+    generation_status: Mapped[str] = mapped_column(String(16), default="idle")  # idle | running | done | error
+    created_by: Mapped[str] = mapped_column(String(36))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class IssueLink(Base):
+    """A GitHub or Jira issue someone created from a DevLens answer, so it isn't filed twice."""
+
+    __tablename__ = "issue_links"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    connector_id: Mapped[str | None] = mapped_column(ForeignKey("connectors.id", ondelete="SET NULL"), nullable=True)
+    # debug_run | chat_message | postmortem; item is a cause or action-item index, -1 for the whole thing.
+    source_kind: Mapped[str] = mapped_column(String(32))
+    source_id: Mapped[str] = mapped_column(String(36))
+    item: Mapped[int] = mapped_column(Integer, default=-1)
+    provider: Mapped[str] = mapped_column(String(16))  # github | jira
+    key: Mapped[str] = mapped_column(String(64))  # "#42" or "OPS-12"
+    url: Mapped[str] = mapped_column(Text)
+    title: Mapped[str] = mapped_column(String(300))
+    created_by: Mapped[str] = mapped_column(String(36))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (Index("ix_issue_links_source", "source_kind", "source_id"),)

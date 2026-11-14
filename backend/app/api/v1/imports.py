@@ -16,6 +16,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from app.db.models import AuditEvent, Chunk, Document, PendingImport, ProjectNameHash
 from app.db.session import SessionLocal
+from app.knowledge import extract
 from app.knowledge.importer import ImportRejected, build_preview, chunk_text, embed_chunks
 from app.privacy.project import sanitize_project_text
 from app.projects.service import require_project_access
@@ -77,11 +78,19 @@ async def upload_import(
     await require_project_access(user_id=user.id, project_id=project_id, min_role="member")
 
     filename = file.filename or "upload.txt"
+    kind = extract.kind_of(filename)
+    if hint := extract.legacy_hint(filename):
+        raise HTTPException(status_code=422, detail=hint)
+    limit = settings.DOCUMENT_MAX_BYTES if kind else settings.IMPORT_MAX_BYTES
     # Read one byte past the limit so oversized files are rejected without loading them whole.
-    data = await file.read(settings.IMPORT_MAX_BYTES + 1)
+    data = await file.read(limit + 1)
     try:
-        preview = await asyncio.to_thread(build_preview, filename, data, source_type)
-    except ImportRejected as exc:
+        if len(data) > limit:
+            raise ImportRejected(f"File is larger than {limit:,} bytes.")
+        # PDF and Office files: text is extracted in a separate, time- and memory-limited process.
+        text = await extract.extract_document(kind, data) if kind else None
+        preview = await asyncio.to_thread(build_preview, filename, data, source_type, text=text)
+    except (ImportRejected, extract.ExtractError) as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     finally:
         del data

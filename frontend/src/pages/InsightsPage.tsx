@@ -171,7 +171,7 @@ export default function InsightsPage() {
   return (
     <>
       <TopBar />
-      <main className="page" style={{ maxWidth: 1200 }}>
+      <main className="page" style={{ maxWidth: 1440 }}>
         <PageHeader title="Insights" description="Model usage, cost and answer quality across your projects." />
         <nav className="insights-nav">
           {tabs.map(({ path, label, icon: Icon }) => (

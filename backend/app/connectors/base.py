@@ -11,6 +11,11 @@ MAX_RETRY_WAIT_SECONDS = 60
 class ConnectorError(Exception):
     """A sync problem worth showing to the project's admins. Never include secrets in the message."""
 
+    def __init__(self, message: str, *, status: int | None = None) -> None:
+        super().__init__(message)
+        # The HTTP status behind it, when there is one, so callers can tell "empty" from "refused".
+        self.status = status
+
 
 @dataclass
 class Item:
@@ -35,14 +40,39 @@ class SyncResult:
     complete: tuple[str, ...] = ()
     # Ids that still exist at the source but weren't re-read because they haven't changed.
     keep: set[str] = field(default_factory=set)
+    # Items that couldn't be read ("report.pdf: scanned, no text"), shown with the sync result.
+    skipped: list[str] = field(default_factory=list)
+
+
+def provider_reason(response: httpx.Response) -> str:
+    """The service's own explanation, e.g. Google's "Drive API has not been used in project … or it is disabled"."""
+    try:
+        data = response.json()
+    except ValueError:
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    error = data.get("error")
+    candidates = [
+        error.get("message") if isinstance(error, dict) else None,  # Google
+        data.get("error_description"),  # OAuth token endpoints
+        data.get("message"),  # GitHub, Atlassian
+        "; ".join(m for m in data.get("errorMessages") or [] if isinstance(m, str)),  # Jira
+        data.get("detail"),
+        error if isinstance(error, str) else None,
+    ]
+    reason = next((c for c in candidates if isinstance(c, str) and c.strip()), "")
+    return " ".join(reason.split())[:300]
 
 
 def describe_status(response: httpx.Response, service: str) -> str:
+    reason = provider_reason(response)
+    said = f' {service} said: "{reason}"' if reason else ""
     if response.status_code in (401, 403):
-        return f"{service} rejected the token ({response.status_code}). Check it and its permissions."
+        return f"{service} rejected the token ({response.status_code}). Check it and its permissions.{said}"
     if response.status_code == 404:
-        return f"{service} returned 404: check the names you entered, and that the token can see them."
-    return f"{service} returned an error ({response.status_code})."
+        return f"{service} returned 404: check the names you entered, and that the token can see them.{said}"
+    return f"{service} returned an error ({response.status_code}).{said}"
 
 
 class Http:
@@ -71,7 +101,7 @@ class Http:
                 await asyncio.sleep(min(wait, MAX_RETRY_WAIT_SECONDS))
                 continue
             if response.status_code >= 400:
-                raise ConnectorError(describe_status(response, self.service))
+                raise ConnectorError(describe_status(response, self.service), status=response.status_code)
             return response
         raise ConnectorError(f"{self.service} kept rate-limiting the sync. It will try again later.")
 
