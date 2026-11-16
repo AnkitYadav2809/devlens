@@ -22,6 +22,8 @@ class ProjectResponse(BaseModel):
     name: str
     role: Role
     created_at: datetime
+    # Whether members' AI tools may read this project over MCP.
+    mcp_enabled: bool = False
 
 
 class MemberResponse(BaseModel):
@@ -82,7 +84,7 @@ async def list_projects(user: CurrentUser = Depends(get_current_user)) -> list[P
             .order_by(Project.created_at.desc())
         )
         return [
-            ProjectResponse(id=p.id, name=p.name, role=role, created_at=p.created_at)
+            ProjectResponse(id=p.id, name=p.name, role=role, created_at=p.created_at, mcp_enabled=p.mcp_enabled)
             for p, role in rows
         ]
 
@@ -110,7 +112,8 @@ async def rename_project(
         project.name = body.name
         _audit(session, project_id, user.id, "project_renamed")
         await session.commit()
-        return ProjectResponse(id=project.id, name=project.name, role="admin", created_at=project.created_at)
+        return ProjectResponse(id=project.id, name=project.name, role="admin", created_at=project.created_at,
+                               mcp_enabled=project.mcp_enabled)
 
 
 @router.delete("/{project_id}", status_code=204)

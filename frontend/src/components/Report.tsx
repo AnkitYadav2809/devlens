@@ -1,6 +1,18 @@
-import { AlertTriangle, CheckCircle2, CircleSlash, ExternalLink, FileText, Loader2, ShieldCheck, ShieldQuestion } from "lucide-react";
+import {
+  AlertTriangle,
+  Bot,
+  CheckCircle2,
+  ChevronRight,
+  CircleSlash,
+  ExternalLink,
+  FileText,
+  Loader2,
+  ShieldCheck,
+  ShieldQuestion,
+} from "lucide-react";
 
 import { atLeast, type DebugResult, type DocumentSummary, type Feedback, type Role } from "../api";
+import AgentSteps from "./AgentSteps";
 import FeedbackButtons from "./FeedbackButtons";
 import { IssueButton, useIssueLinks } from "./Issues";
 import Redacted from "./Redacted";
@@ -57,6 +69,15 @@ export default function Report({
         <Icon size={18} className={result.status === "running" ? "spin" : undefined} />
         {status.text}
       </p>
+      {result.mode === "investigate" && result.steps && result.steps.length > 0 && (
+        <details className="steps-summary agent-trace">
+          <summary>
+            <ChevronRight size={13} /> <Bot size={13} /> How it investigated: {result.steps.length} step
+            {result.steps.length === 1 ? "" : "s"}
+          </summary>
+          <AgentSteps steps={result.steps} />
+        </details>
+      )}
       {report && (
         <>
           <p>
@@ -97,7 +118,7 @@ export default function Report({
                 <blockquote key={j}>
                   <Redacted text={ref.excerpt} />
                   <cite>
-                    <FileText size={12} /> {titles.get(ref.document_id) ?? ref.document_id}
+                    <FileText size={12} /> {titles.get(ref.document_id) ?? ref.title ?? ref.document_id}
                     {urls.get(ref.document_id) && (
                       <a href={urls.get(ref.document_id)!} target="_blank" rel="noreferrer">
                         <ExternalLink size={12} /> open

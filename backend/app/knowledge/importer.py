@@ -36,6 +36,8 @@ _WHATSAPP_HEADER = re.compile(
 # "@Utkarsh EZ" style mentions: capitalized words after @. "@all" is not a person.
 _MENTION = re.compile(r"@([A-Z][\w'-]*(?:[ \t]+[A-Z][\w'-]*){0,2})")
 MAX_NAME_WORDS = 5
+# "2026-11-13 14:07:42 ERROR checkout: ..." looks like a chat line, but it's a log line.
+_LOG_LEVEL = re.compile(r"(?i)^(?:trace|debug|info|notice|warn|warning|error|err|fatal|critical|crit|severe)\b")
 
 _splitter = RecursiveCharacterTextSplitter(chunk_size=1200, chunk_overlap=150)
 
@@ -93,7 +95,7 @@ def whatsapp_senders(text: str) -> list[str]:
     names = []
     for m in _WHATSAPP_HEADER.finditer(text):
         name = m.group("name").replace("\u200e", "").strip(" ~")
-        if name and len(name.split()) <= MAX_NAME_WORDS:
+        if name and len(name.split()) <= MAX_NAME_WORDS and not _LOG_LEVEL.match(name):
             names.append(name)
     return names
 
@@ -142,6 +144,9 @@ def build_preview(filename: str, data: bytes, source_type: str | None, *, text: 
     if PurePath(filename).suffix.lower() == ".json":
         text, participants = parse_chat_export(raw)
         is_chat = True
+    elif source_type in ("log", "code") or PurePath(filename).suffix.lower() == ".log":
+        # Logs and code have no chat participants; their "name:" prefixes are loggers and labels.
+        text, participants, is_chat = raw, [], False
     else:
         text, participants = raw, whatsapp_senders(raw)
         is_chat = bool(participants)

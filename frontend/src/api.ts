@@ -10,6 +10,8 @@ export interface Project {
   name: string;
   role: Role;
   created_at: string;
+  // Whether members' AI tools may read this project over MCP.
+  mcp_enabled?: boolean;
 }
 
 export interface Member {
@@ -193,6 +195,8 @@ export interface EvidenceReference {
   document_id: string;
   chunk_id: string;
   excerpt: string;
+  // Set by the investigation agent; live tool results (CI/CD, incidents) have no document.
+  title?: string | null;
 }
 
 export interface RootCause {
@@ -213,10 +217,34 @@ export interface DebuggingReport {
 
 export type RunStatus = "running" | "supported" | "insufficient_evidence" | "error" | "abandoned";
 
+export type DebugMode = "quick" | "investigate";
+
+export type AgentTool =
+  | "search"
+  | "search_code"
+  | "search_history"
+  | "read_document"
+  | "ci_status"
+  | "incidents"
+  | "past_postmortems";
+
+/** One tool the investigation agent used. thought is absent for the opening steps it always takes. */
+export interface AgentStep {
+  n: number;
+  tool: AgentTool;
+  label: string;
+  input: string;
+  thought: string | null;
+  summary?: string;
+  sources?: string[];
+}
+
 export interface DebugResult {
   run_id: string;
   status: RunStatus;
   report: DebuggingReport | null;
+  mode?: DebugMode;
+  steps?: AgentStep[] | null;
 }
 
 export interface DebugRun extends DebugResult {
@@ -503,7 +531,7 @@ export type ChatEvent =
     }
   | { event: "error"; data: { detail: string } };
 
-export type DebugStep = "search" | "analyze" | "quotes" | "claims";
+export type DebugStep = "search" | "plan" | "analyze" | "quotes" | "claims";
 
 export interface DebugDraft {
   summary: string;
@@ -511,11 +539,22 @@ export interface DebugDraft {
 }
 
 export type DebugEvent =
-  | { event: "run"; data: { run_id: string; question: string; redactions: number } }
+  | { event: "run"; data: { run_id: string; question: string; redactions: number; mode?: DebugMode } }
+  | { event: "agent_step"; data: AgentStep & { state: "active" | "done" } }
   | { event: "status"; data: { step: DebugStep; state: "active" | "done"; detail: string | null } }
   | { event: "draft"; data: DebugDraft }
   | { event: "done"; data: DebugResult & { elapsed_ms: number } }
   | { event: "error"; data: { detail: string } };
+
+/** A personal access token for DevLens's MCP server. The token itself is shown only once. */
+export interface ApiToken {
+  id: string;
+  name: string;
+  prefix: string;
+  created_at: string;
+  expires_at: string | null;
+  last_used_at: string | null;
+}
 
 export type ConnectorKind = "slack" | "github" | "jira" | "gdrive" | "code";
 
@@ -889,8 +928,15 @@ export const api = {
   discardImport: (projectId: string, importId: string) =>
     request<void>("DELETE", `/projects/${projectId}/imports/${importId}`),
 
-  debugStream: (projectId: string, question: string, signal?: AbortSignal) =>
-    streamEvents<DebugEvent>(`/projects/${projectId}/debug/stream`, { question }, signal),
+  debugStream: (projectId: string, question: string, signal?: AbortSignal, mode: DebugMode = "quick") =>
+    streamEvents<DebugEvent>(`/projects/${projectId}/debug/stream`, { question, mode }, signal),
+
+  setMcp: (projectId: string, enabled: boolean) =>
+    request<{ enabled: boolean }>("PUT", `/projects/${projectId}/mcp`, { enabled }),
+  listTokens: () => request<ApiToken[]>("GET", "/auth/tokens"),
+  createToken: (name: string, expires_in_days: 30 | 90 | 365 | null) =>
+    request<ApiToken & { token: string }>("POST", "/auth/tokens", { name, expires_in_days }),
+  revokeToken: (id: string) => request<void>("DELETE", `/auth/tokens/${id}`),
 
   systemStatus: () => request<SystemStatus>("GET", "/system/status"),
 

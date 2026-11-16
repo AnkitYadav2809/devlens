@@ -440,6 +440,57 @@ pointed at the passage that contains it. `verify_claims` then asks the model whe
 evidence supports each claim as an answer to the question asked: unsupported causes are dropped, and causes it couldn't
 check are kept but flagged `claim_check: "unchecked"`.
 
+### Investigate mode (the agent)
+
+Debug has a second mode, **Investigate**, picked with the switch above the Analyze button. It
+runs a LangGraph agent (`app/agent/graph.py`) that decides what to look at before the analysis:
+
+```
+sanitize → kickoff (search + past postmortems, no model call)
+  → plan (model picks a tool, JSON mode) ⇄ act (runs it)   up to AGENT_MAX_STEPS times
+  → gather (evidence from every step) → analyze_issue → verify_findings → verify_claims
+  → finish → save
+```
+
+Its tools are read-only and project-scoped (`app/agent/tools.py`): search everything, search
+code, search commits and CI/deploy history, read more of a document, live CI/CD status, recent
+incidents, similar postmortems. The planner sees short summaries of what each step found, with
+documents labelled D1, D2… so a small model can refer to them. It stops when it chooses
+`finish`, repeats itself, or hits the step limit (default 3; each step is a model call of about
+15–30 s on a CPU). What it found then goes through the same analysis and verification as Quick
+analysis, so citations must still be verbatim and claims still backed. Live tool results (CI/CD,
+incidents) become citable evidence too, and their citations carry a title.
+
+The steps stream to the page as `agent_step` events and are saved on the run (`mode`, `steps`),
+so Debug history shows how it got there. Expect several minutes on a local CPU model, against
+one or two for Quick analysis. Investigations have their own rate limit (5 a minute).
+
+## MCP server (use DevLens from Claude Code, Cursor…)
+
+DevLens is also an MCP server, at `/mcp` (streamable HTTP, stateless). An AI tool connected to
+it can search a project's knowledge, read documents, find similar postmortems, list incidents
+and check CI/CD. That tool's own model does the reasoning, so it's quick even though DevLens's
+local model isn't.
+
+- **Tokens:** each person creates personal access tokens in **Profile → MCP access** (shown once,
+  stored as a hash, 30/90/365 days or no expiry, revocable). A token acts as its owner: it sees
+  only their projects.
+- **Per project, off by default:** an admin turns it on in **Settings → MCP access**, because
+  what the tools return goes to a model outside DevLens. It's the same redacted text DevLens's
+  own model sees; live CI/CD text is redacted too.
+- **Read-only and audited:** six tools (`list_projects`, `search_knowledge`, `read_document`,
+  `find_similar_postmortems`, `list_incidents`, `ci_status`), all marked read-only. Every call is
+  in the project's activity log, and each token is limited to 60 calls a minute.
+
+Connect Claude Code (Profile shows this with your token filled in):
+
+```bash
+claude mcp add --transport http devlens http://localhost:5173/mcp --header "Authorization: Bearer dlp_…"
+```
+
+Other clients take the same URL and header in their JSON config. The Vite dev server proxies
+`/mcp` like `/api`; the API also serves it directly on port 8000.
+
 ### Checkpoints and retention
 
 Each run's id is its LangGraph thread id. Checkpoints hold the sanitized question, evidence and
@@ -525,3 +576,6 @@ LangGraph's checkpoint tables are created by the checkpointer itself, not by Ale
   quote under the wrong event type); people can fix them in place.
 - **Workflow A as a LangGraph graph**, only if it needs retries, large-file processing, or
   durable approval pauses.
+- **Agent quality on small models:** a 3B model picks sensible tools but stops early; with a
+  bigger model, raise `AGENT_MAX_STEPS`. MCP is read-only for now (no write tools), and has no
+  OAuth sign-in: clients use personal tokens.

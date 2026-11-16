@@ -1,8 +1,8 @@
-import { KeyRound, LogOut, Mail, Trash2, UserRound } from "lucide-react";
+import { Check, Copy, KeyRound, LogOut, Mail, Plug, Plus, Trash2, UserRound } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
-import { api, tokenStore, type MyProject } from "../api";
+import { api, tokenStore, type ApiToken, type MyProject } from "../api";
 import { useAuth } from "../auth";
 import TopBar from "../components/TopBar";
 import { Alert, Avatar, PageHeader } from "../components/ui";
@@ -186,6 +186,141 @@ function ProjectsSection() {
   );
 }
 
+function CopyBlock({ label, text }: { label: string; text: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () =>
+    navigator.clipboard.writeText(text).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    });
+  return (
+    <div className="copy-block">
+      <div className="copy-block-head">
+        <span>{label}</span>
+        <button type="button" className="ghost sm" onClick={copy}>
+          {copied ? <Check size={13} /> : <Copy size={13} />} {copied ? "Copied" : "Copy"}
+        </button>
+      </div>
+      <pre>{text}</pre>
+    </div>
+  );
+}
+
+const EXPIRY: { days: 30 | 90 | 365 | null; label: string }[] = [
+  { days: 30, label: "30 days" },
+  { days: 90, label: "90 days" },
+  { days: 365, label: "1 year" },
+  { days: null, label: "Never" },
+];
+
+function day(iso: string | null) {
+  return iso ? new Date(iso).toLocaleDateString() : null;
+}
+
+/** Personal tokens that let AI tools (Claude Code, Cursor…) use DevLens over MCP. */
+function McpSection() {
+  const [tokens, setTokens] = useState<ApiToken[] | null>(null);
+  const [name, setName] = useState("Claude Code");
+  const [expiry, setExpiry] = useState<30 | 90 | 365 | null>(90);
+  const [created, setCreated] = useState<string | null>(null);
+  const { busy, run, feedback } = useAction();
+  const url = `${window.location.origin}/mcp`;
+
+  useEffect(() => {
+    api.listTokens().then(setTokens, () => setTokens([]));
+  }, []);
+
+  const create = (e: FormEvent) => {
+    e.preventDefault();
+    run(async () => {
+      const t = await api.createToken(name.trim(), expiry);
+      setCreated(t.token);
+      setTokens((ts) => [t, ...(ts ?? [])]);
+    });
+  };
+  const revoke = (t: ApiToken) => {
+    if (!window.confirm(`Revoke "${t.name}"? Tools using it stop working at once.`)) return;
+    run(async () => {
+      await api.revokeToken(t.id);
+      setTokens((ts) => ts?.filter((x) => x.id !== t.id) ?? null);
+    });
+  };
+
+  return (
+    <Section
+      icon={<Plug size={17} />}
+      title="MCP access for AI tools"
+      hint="Let Claude Code, Claude Desktop, Cursor and other MCP clients search your projects' knowledge, code, CI/CD, incidents and postmortems. Read-only, and they get the same redacted text DevLens's own model sees. It works only in projects whose admin turned MCP access on."
+    >
+      {created ? (
+        <div className="stack token-created">
+          <Alert kind="success">
+            Token created. Copy it now: it isn't shown again. Treat it like a password.
+          </Alert>
+          <CopyBlock label="Token" text={created} />
+          <CopyBlock
+            label="Claude Code"
+            text={`claude mcp add --transport http devlens ${url} --header "Authorization: Bearer ${created}"`}
+          />
+          <CopyBlock
+            label="Other MCP clients (JSON config)"
+            text={JSON.stringify(
+              { mcpServers: { devlens: { type: "http", url, headers: { Authorization: `Bearer ${created}` } } } },
+              null,
+              2,
+            )}
+          />
+          <div>
+            <button type="button" className="secondary" onClick={() => setCreated(null)}>
+              Done
+            </button>
+          </div>
+        </div>
+      ) : (
+        <form className="row wrap token-form" onSubmit={create}>
+          <label className="grow">
+            Name
+            <input required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} placeholder="Claude Code on my laptop" />
+          </label>
+          <label>
+            Expires
+            <select value={String(expiry)} onChange={(e) => setExpiry(e.target.value === "null" ? null : (Number(e.target.value) as 30 | 90 | 365))}>
+              {EXPIRY.map((x) => (
+                <option key={String(x.days)} value={String(x.days)}>
+                  {x.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="submit" disabled={busy || !name.trim()}>
+            <Plus size={15} /> Create token
+          </button>
+        </form>
+      )}
+      {tokens && tokens.length > 0 && (
+        <ul className="list">
+          {tokens.map((t) => (
+            <li key={t.id} className="list-item wrap">
+              <KeyRound size={15} className="muted" />
+              <div className="grow">
+                <strong>{t.name}</strong> <code className="muted small">{t.prefix}…</code>
+                <div className="hint">
+                  Created {day(t.created_at)} · {t.last_used_at ? `last used ${day(t.last_used_at)}` : "never used"} ·{" "}
+                  {t.expires_at ? `expires ${day(t.expires_at)}` : "doesn't expire"}
+                </div>
+              </div>
+              <button type="button" className="ghost sm danger" onClick={() => revoke(t)} disabled={busy}>
+                Revoke
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {feedback}
+    </Section>
+  );
+}
+
 function SessionsSection() {
   const { logout } = useAuth();
   const { busy, run, feedback } = useAction();
@@ -262,6 +397,7 @@ export default function ProfilePage() {
           <ProjectsSection />
           <EmailSection />
           <PasswordSection />
+          <McpSection />
           <SessionsSection />
           <DeleteSection />
         </div>

@@ -1,7 +1,9 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from starlette.routing import Route
 
+from app.agent.graph import build_investigate_graph
 from app.ai.checkpointing import open_checkpointer
 from app.ai.graph import build_debug_graph
 from app.api.v1.auth import router as auth_router
@@ -14,6 +16,7 @@ from app.api.v1.imports import router as imports_router
 from app.api.v1.incidents import router as incidents_router
 from app.api.v1.postmortems import router as postmortems_router
 from app.api.v1.issues import router as issues_router
+from app.api.v1.mcp_access import router as mcp_access_router
 from app.api.v1.insights import router as insights_router
 from app.api.v1.overview import router as overview_router
 from app.api.v1.invites import router as invites_router
@@ -24,6 +27,7 @@ from app.core import jobs
 from app.core.errors import register_error_handlers
 from app.core.rate_limit import get_redis
 from app.db.session import run_migrations
+from app.mcp_server import mcp_endpoint
 
 
 @asynccontextmanager
@@ -32,8 +36,10 @@ async def lifespan(app: FastAPI):
     async with open_checkpointer() as checkpointer:
         app.state.checkpointer = checkpointer
         app.state.debug_graph = build_debug_graph(checkpointer)
+        app.state.investigate_graph = build_investigate_graph(checkpointer)
         try:
-            yield
+            async with mcp_endpoint.running():
+                yield
         finally:
             await jobs.close()
             await get_redis().aclose()
@@ -57,6 +63,10 @@ app.include_router(overview_router, prefix="/api/v1")
 app.include_router(connectors_router, prefix="/api/v1")
 app.include_router(system_router, prefix="/api/v1")
 app.include_router(oauth_router, prefix="/api/v1")
+app.include_router(mcp_access_router, prefix="/api/v1")
+# MCP for AI tools (Claude Code, Cursor...): personal-token auth, read-only, redacted.
+for _path in ("/mcp", "/mcp/"):
+    app.router.routes.append(Route(_path, endpoint=mcp_endpoint, methods=["GET", "POST", "DELETE"]))
 
 
 @app.get("/health")

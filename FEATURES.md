@@ -274,6 +274,31 @@ limitations; thumbs up/down. Placeholders are highlighted throughout.
 
 **Roles:** any member incl. viewer can run and see all project runs; delete own (admins any).
 
+### 3.4a Investigate mode (agent)
+
+- A switch on the Debug page: **Quick analysis** (one search, then the analysis) or
+  **Investigate**, where a LangGraph agent chooses tools before the analysis.
+- Opening steps, always: search everything, check past postmortems. Then up to
+  `AGENT_MAX_STEPS` (default 3) steps the model chooses: search code, search commits and
+  CI/deploy history, read more of a document found earlier, live CI/CD status, recent
+  incidents, past postmortems, or finish.
+- Tools are read-only and project-scoped; the model's chosen inputs and reasons are redacted.
+- Everything found goes through the same analysis, verbatim-quote check and claim check as Quick
+  analysis. Live results (CI/CD, incidents) are citable, labelled by title.
+- Each step streams live (tool, input, reason, what it found) and is saved with the run; Debug
+  history marks agent runs and shows the steps under "How it investigated".
+- Several minutes on a CPU model; 5 investigations a minute per person.
+
+### 3.4b MCP server
+
+- `/mcp` (streamable HTTP) lets MCP clients (Claude Code, Claude Desktop, Cursor) use DevLens.
+- Tools, all read-only: `list_projects`, `search_knowledge` (optionally by source type),
+  `read_document` (paged), `find_similar_postmortems`, `list_incidents`, `ci_status`.
+- Auth: personal access tokens (Profile → MCP access): `dlp_` + 256 random bits, only the
+  SHA-256 stored, shown once, optional expiry, revocable, at most 10 active per person.
+- Each project's admin must turn MCP access on (Settings); off by default. Calls need project
+  membership, are rate-limited (60/min per token) and audited (`mcp_tool`).
+
 ### 3.5 Chat assistant
 
 **What it does:** conversational Q&A over the project's knowledge, streamed with live
@@ -587,6 +612,7 @@ Set in `backend/.env` (pydantic-settings). Frontend: `DEVLENS_API_URL` for the V
 | `EMBEDDING_DIM` | `768` | Vector dimension; must match the embedding model and DB column. |
 | `OLLAMA_NUM_CTX` | `8192` | Model context window; evidence is trimmed to fit. |
 | `MODEL_TIMEOUT_SECONDS` | `120` | Per-model-call timeout (analysis, claim check, chat answer, timeline chunk, digest, embedding batch). Raise on CPU-only machines. |
+| `AGENT_MAX_STEPS` | `3` | Tools the Investigate agent may choose after its opening search; each is one model call. |
 | `RATE_LIMIT_PER_MINUTE` | `10` | Default per-user limit (debug, chat, import, invite). |
 | `LOGIN_RATE_LIMIT_PER_MINUTE` | `5` | Per-email limit for login, register, forgot-password, change-password; ×10 global for reset-password. |
 | `JWT_SECRET` | **required, ≥ 32 chars** | Signs access tokens; also derives the name-hash key. |
@@ -687,6 +713,17 @@ All under `/api/v1` (plus `GET /health`). Auth = Bearer access token unless mark
 | DELETE | `/projects/{id}/conversations/{cid}` | Delete conversation | viewer (owner) |
 | POST | `/projects/{id}/conversations/{cid}/messages` | Ask; SSE stream | viewer (owner), 10/min |
 | POST | `/projects/{id}/conversations/{cid}/regenerate` | Replace last answer; SSE stream | viewer (owner), 10/min |
+
+### Investigate and MCP
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/projects/{id}/debug/stream` | `mode: "investigate"` runs the agent; adds `agent_step` events |
+| GET | `/auth/tokens` | Your active MCP access tokens |
+| POST | `/auth/tokens` | Create one: `{name, expires_in_days: 30/90/365/null}`; returns the token once |
+| DELETE | `/auth/tokens/{id}` | Revoke |
+| PUT | `/projects/{id}/mcp` | Admin: `{enabled}` turns MCP access on or off |
+| POST | `/mcp` | The MCP endpoint itself (Bearer `dlp_…` token) |
 
 ### Feedback
 | Method | Path | Purpose | Role |

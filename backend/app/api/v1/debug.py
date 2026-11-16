@@ -2,7 +2,7 @@ import asyncio
 import logging
 import time
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
@@ -27,12 +27,16 @@ router = APIRouter(prefix="/projects", tags=["debugging"])
 
 class DebugRequest(BaseModel):
     question: str = Field(min_length=1, max_length=10_000)
+    # quick: one search, then the analysis. investigate: the agent picks more tools first (slower).
+    mode: Literal["quick", "investigate"] = "quick"
 
 
 class DebugResponse(BaseModel):
     run_id: str
     status: str
     report: dict[str, Any] | None
+    mode: str = "quick"
+    steps: list[dict] | None = None
 
 
 class DebugRunResponse(DebugResponse):
@@ -49,32 +53,33 @@ _detached: set[asyncio.Task] = set()
 async def _prepare(project_id: str, body: DebugRequest, user: CurrentUser) -> tuple[str, int, str]:
     """Authorize, sanitize and record the run. Returns the sanitized question, redactions and run id."""
     await check_rate_limit(f"debug:{user.id}")
+    if body.mode == "investigate":
+        # Each investigation is several model calls.
+        await check_rate_limit(f"investigate:{user.id}", limit=5)
     # Must enforce project membership, not merely validate that the project ID exists.
     await require_project_access(user_id=user.id, project_id=project_id)
     # Only sanitized text may enter the graph.
     result = await sanitize_project(project_id, body.question)
-    run_id = await start_debug_run(project_id=project_id, user_id=user.id, sanitized_question=result.text)
+    run_id = await start_debug_run(project_id=project_id, user_id=user.id, sanitized_question=result.text, mode=body.mode)
     return result.text, len(result.findings), run_id
 
 
-async def _run_graph(app, *, project_id: str, user_id: str, run_id: str, question: str, on_event=None) -> dict:
-    """Run the debug graph to the end, passing its progress events to on_event."""
+async def _run_graph(
+    app, *, project_id: str, user_id: str, run_id: str, question: str, mode: str = "quick", on_event=None
+) -> dict:
+    """Run the debug graph (or the investigation agent) to the end, passing progress events to on_event."""
     final: dict = {}
+    graph = app.state.investigate_graph if mode == "investigate" else app.state.debug_graph
+    start = {"project_id": project_id, "user_id": user_id, "run_id": run_id, "question": question, "evidence": []}
+    start |= {"found": [], "steps": [], "decisions": 0} if mode == "investigate" else {"retrieval_attempts": 0}
     try:
         with usage_scope(project_id=project_id, user_id=user_id, ref_id=run_id):
-            async for mode, chunk in app.state.debug_graph.astream(
-                {
-                    "project_id": project_id,
-                    "user_id": user_id,
-                    "run_id": run_id,
-                    "question": question,
-                    "evidence": [],
-                    "retrieval_attempts": 0,
-                },
+            async for stream_mode, chunk in graph.astream(
+                start,
                 config={"configurable": {"thread_id": run_id}},
                 stream_mode=["custom", "values"],
             ):
-                if mode == "values":
+                if stream_mode == "values":
                     final = chunk
                 elif on_event:
                     on_event(chunk)
@@ -98,9 +103,11 @@ async def debug_project(
 ) -> DebugResponse:
     """The whole analysis in one response. The app uses /debug/stream instead."""
     question, _, run_id = await _prepare(project_id, body, user)
-    result = await _run_graph(request.app, project_id=project_id, user_id=user.id, run_id=run_id, question=question)
+    result = await _run_graph(request.app, project_id=project_id, user_id=user.id, run_id=run_id, question=question,
+                              mode=body.mode)
     # Return only the public fields, never internal graph state.
-    return DebugResponse(run_id=run_id, status=result["status"], report=result.get("report"))
+    return DebugResponse(run_id=run_id, status=result["status"], report=result.get("report"), mode=body.mode,
+                         steps=result.get("steps") if body.mode == "investigate" else None)
 
 
 @router.post("/{project_id}/debug/stream")
@@ -112,8 +119,9 @@ async def debug_project_stream(
 ) -> StreamingResponse:
     """Server-sent events for one analysis.
 
-    Events: run {run_id, question, redactions}; status {step, state, detail} for the steps
-    search, analyze, quotes and claims; draft {summary, likely_causes} while the model
+    Events: run {run_id, question, redactions, mode}; status {step, state, detail} for the steps
+    search, analyze, quotes and claims (and plan, for investigate); agent_step {n, tool, label,
+    input, thought, state, summary, sources} as the agent uses each tool; draft {summary, likely_causes} while the model
     writes (redacted, unverified); then done {run_id, status, report, elapsed_ms} or
     error {detail}.
     """
@@ -125,10 +133,11 @@ async def debug_project_stream(
         try:
             result = await _run_graph(
                 request.app, project_id=project_id, user_id=user.id, run_id=run_id, question=question,
-                on_event=queue.put_nowait,
+                mode=body.mode, on_event=queue.put_nowait,
             )
             queue.put_nowait({
                 "event": "done", "run_id": run_id, "status": result["status"], "report": result.get("report"),
+                "mode": body.mode, "steps": result.get("steps") if body.mode == "investigate" else None,
                 "elapsed_ms": round((time.monotonic() - started) * 1000),
             })
         except Exception as exc:
@@ -140,7 +149,7 @@ async def debug_project_stream(
     task.add_done_callback(_detached.discard)
 
     async def events():
-        yield _sse("run", {"run_id": run_id, "question": question, "redactions": redactions})
+        yield _sse("run", {"run_id": run_id, "question": question, "redactions": redactions, "mode": body.mode})
         while True:
             item = await queue.get()
             name = item.pop("event")
@@ -167,6 +176,8 @@ async def list_debug_runs(project_id: str, user: CurrentUser = Depends(get_curre
                 run_id=r.id,
                 status=r.status,
                 report=r.report,
+                mode=r.mode,
+                steps=r.steps,
                 question=r.sanitized_question,
                 user_id=r.user_id,
                 feedback=ratings.get(r.id),

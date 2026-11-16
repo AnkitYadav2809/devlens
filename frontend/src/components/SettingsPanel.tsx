@@ -1,6 +1,6 @@
-import { Trash2 } from "lucide-react";
+import { Plug, Trash2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { api, type AuditEvent, type Project } from "../api";
 import { Alert, Avatar } from "./ui";
@@ -28,6 +28,10 @@ const ACTION_TEXT: Record<string, string> = {
   connector_disconnected: "disconnected a source",
   connector_removed: "removed a source",
   connector_synced: "synced a source",
+  issue_created: "created an issue",
+  mcp_enabled: "turned on MCP access",
+  mcp_disabled: "turned off MCP access",
+  mcp_tool: "used DevLens from an AI tool",
 };
 
 export default function SettingsPanel({ project, onChange }: { project: Project; onChange: () => void }) {
@@ -37,6 +41,21 @@ export default function SettingsPanel({ project, onChange }: { project: Project;
   const [events, setEvents] = useState<AuditEvent[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [mcp, setMcp] = useState(Boolean(project.mcp_enabled));
+  const [mcpBusy, setMcpBusy] = useState(false);
+
+  const toggleMcp = async () => {
+    setMcpBusy(true);
+    setError(null);
+    try {
+      setMcp((await api.setMcp(project.id, !mcp)).enabled);
+      onChange();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setMcpBusy(false);
+    }
+  };
 
   useEffect(() => {
     api.listAudit(project.id).then(setEvents, (e) => setError(e.message));
@@ -79,6 +98,22 @@ export default function SettingsPanel({ project, onChange }: { project: Project;
           </button>
         </div>
       </form>
+
+      <section className="card stack settings-mcp">
+        <h2 className="row" style={{ gap: "0.45rem" }}>
+          <Plug size={17} /> MCP access
+        </h2>
+        <p className="hint">
+          Lets members use this project from AI tools like Claude Code, Claude Desktop or Cursor, with a personal token
+          from their <Link to="/profile">Profile</Link>. Read-only: search, documents, postmortems, incidents and CI/CD.
+          They get the same redacted text DevLens's model sees, but it goes to that tool's model, outside DevLens.
+          Every use is in the activity log.
+        </p>
+        <label className="switch">
+          <input type="checkbox" checked={mcp} disabled={mcpBusy} onChange={toggleMcp} />
+          <span>{mcp ? "On: members' AI tools can read this project" : "Off"}</span>
+        </label>
+      </section>
 
       <section className="card stack settings-activity">
         <h2>Activity</h2>

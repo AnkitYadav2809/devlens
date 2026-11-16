@@ -47,7 +47,7 @@ def _evidence(chunk: Chunk, title: str, source_type: str) -> Evidence:
 
 
 async def retrieve_project_evidence(
-    *, project_id: str, question: str, limit: int = 8
+    *, project_id: str, question: str, limit: int = 8, source_types: list[str] | None = None
 ) -> list[Evidence]:
     """Vector search scoped to one project, plus exact matches for identifiers in the question.
 
@@ -56,20 +56,23 @@ async def retrieve_project_evidence(
     """
     query_vector = await embeddings.aembed_query(question)
     names = identifiers(question)
+    scope = [Chunk.project_id == project_id]
+    if source_types:
+        scope.append(Document.source_type.in_(source_types))
     async with SessionLocal() as session:
         exact = []
         if names:
             exact = (await session.execute(
                 select(Chunk, Document.title, Document.source_type)
                 .join(Document, Document.id == Chunk.document_id)
-                .where(Chunk.project_id == project_id, or_(*(Chunk.content.icontains(n, autoescape=True) for n in names)))
+                .where(*scope, or_(*(Chunk.content.icontains(n, autoescape=True) for n in names)))
                 .order_by(Chunk.embedding.cosine_distance(query_vector))
                 .limit(EXACT_MATCH_LIMIT)
             )).all()
         nearest = (await session.execute(
             select(Chunk, Document.title, Document.source_type)
             .join(Document, Document.id == Chunk.document_id)
-            .where(Chunk.project_id == project_id)
+            .where(*scope)
             .order_by(Chunk.embedding.cosine_distance(query_vector))
             .limit(limit)
         )).all()

@@ -1,5 +1,4 @@
-import json
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -7,12 +6,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from app.auth.dependencies import CurrentUser, get_current_user
-from app.connectors import ci, github, oauth, secrets
+from app.connectors import ci_live, oauth, secrets
 from app.connectors.base import ConnectorError
 from app.connectors.code import allowed_roots, list_folders
 from app.connectors.sync import SOURCES, save_secret_if_changed, start
 from app.core.config import settings
-from app.core.rate_limit import check_rate_limit, get_redis
+from app.core.rate_limit import check_rate_limit
 from app.db.models import AuditEvent, Connector, Document
 from app.db.session import SessionLocal
 from app.projects.service import require_project_access
@@ -104,7 +103,7 @@ async def _from_grant(grant_id: str, *, user_id: str, project_id: str, kind: str
 
 
 def _disconnected(c: Connector) -> bool:
-    return bool(SOURCES[c.kind].secret_fields) and not c.secret
+    return ci_live.disconnected(c)
 
 
 DISCONNECTED = "Disconnected. Reconnect it (Edit) before syncing."
@@ -139,46 +138,12 @@ async def code_folders(project_id: str, path: str | None = None, user: CurrentUs
         raise HTTPException(status_code=422, detail=str(exc))
 
 
-CI_CACHE_SECONDS = 60
-
-
-async def _ci_status(c: Connector) -> dict:
-    """One repository's CI/CD status, cached briefly so page refreshes don't spend API quota."""
-    key = f"ci:{c.id}"
-    redis = get_redis()
-    try:
-        try:
-            if cached := await redis.get(key):
-                return json.loads(cached)
-        except Exception:
-            pass  # without Redis it's just not cached
-        out = {"connector_id": c.id, "name": c.name, "repo": c.config.get("repo"),
-               "fetched_at": datetime.now(timezone.utc).isoformat()}
-        try:
-            async with await github.client(secrets.decrypt(c.secret)) as gh:
-                out.update(await ci.status(gh, github._repo(c.config)))
-        except (ConnectorError, ValueError) as exc:
-            out.update({"runs": [], "environments": [], "errors": {"connection": str(exc)}})
-        try:
-            await redis.set(key, json.dumps(out), ex=CI_CACHE_SECONDS)
-        except Exception:
-            pass
-        return out
-    finally:
-        await redis.aclose()
-
-
 @router.get("/{project_id}/ci")
 async def ci_status(project_id: str, user: CurrentUser = Depends(get_current_user)) -> list[dict]:
     """Latest workflow runs and what's deployed where, for each connected GitHub repository."""
     await require_project_access(user_id=user.id, project_id=project_id)
     await check_rate_limit(f"ci:{user.id}", limit=30)
-    async with SessionLocal() as session:
-        repos = (await session.scalars(
-            select(Connector).where(Connector.project_id == project_id, Connector.kind == "github")
-            .order_by(Connector.created_at)
-        )).all()
-    return [await _ci_status(c) for c in repos if not _disconnected(c)]
+    return await ci_live.project_status(project_id)
 
 
 @router.get("/{project_id}/connectors", response_model=list[ConnectorOut])

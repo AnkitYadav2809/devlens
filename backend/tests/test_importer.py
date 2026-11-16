@@ -102,3 +102,13 @@ def test_whatsapp_participants_are_redacted_everywhere_with_stable_labels():
 def test_plain_text_mentions_are_not_names():
     preview = importer.build_preview("Main.md", b"Use @Override on toString", None)
     assert preview.sanitized_content == "Use @Override on toString"
+
+
+def test_log_lines_are_not_mistaken_for_chat_senders():
+    log = ("2026-11-13 14:07:42 ERROR checkout: PaymentClient.charge failed\n"
+           "2026-11-13 14:09:10 INFO deploy: api v2.14.0 rolled out\n")
+    from app.knowledge import importer
+    assert importer.whatsapp_senders(log) == []
+    for filename, kind in (("api.log", None), ("notes.txt", "log"), ("app.txt", "code")):
+        preview = importer.build_preview(filename, log.encode(), kind)
+        assert preview.name_hashes == [] and "checkout" in preview.sanitized_content

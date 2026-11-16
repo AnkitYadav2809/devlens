@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, History, Trash2 } from "lucide-react";
+import { Bot, ChevronDown, ChevronRight, History, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { api, type DebugRun, type DocumentSummary, type Role } from "../api";
@@ -53,6 +53,11 @@ export default function HistoryPanel({ projectId, role }: { projectId: string; r
                 {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
                 <Redacted text={run.question.length > 140 ? run.question.slice(0, 140) + "…" : run.question} />
               </button>
+              {run.mode === "investigate" && (
+                <span className="kind-chip" title="Investigated by the agent">
+                  <Bot size={11} /> agent
+                </span>
+              )}
               <span className={`badge status-${run.status}`}>{run.status.replace("_", " ")}</span>
               <span className="muted small nowrap">{new Date(run.created_at).toLocaleString()}</span>
               {(run.user_id === user?.id || role === "admin") && (

@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     # reads roughly 10-25 tokens a second, so this bounds the wait; raise it with a GPU.
     EVIDENCE_TOKEN_BUDGET: int = 3000
     MODEL_TIMEOUT_SECONDS: float = 120
+    # Tools the investigation agent may choose itself, after its opening search. Each is a
+    # model call, about 15-30 s on a CPU.
+    AGENT_MAX_STEPS: int = 3
     # Jobs the worker runs at once. They share one local model, so more mostly means slower.
     WORKER_MAX_JOBS: int = 2
 

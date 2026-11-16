@@ -8,7 +8,11 @@ export default defineConfig(({ mode }) => {
     plugins: [react()],
     server: {
       port: 5173,
-      proxy: { "/api": env.DEVLENS_API_URL || "http://127.0.0.1:8000" },
+      // /mcp is DevLens's MCP server for AI tools; proxied too, so the URL shown in Profile works.
+      proxy: {
+        "/api": env.DEVLENS_API_URL || "http://127.0.0.1:8000",
+        "/mcp": env.DEVLENS_API_URL || "http://127.0.0.1:8000",
+      },
     },
   };
 });

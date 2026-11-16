@@ -31,3 +31,4 @@ spacy
 pytest
 pytest-asyncio
 fakeredis[lua]
+mcp>=2.3,<3

@@ -1,4 +1,4 @@
-import { CheckCircle2, Circle, History, Loader2, PenLine, Search } from "lucide-react";
+import { Bot, CheckCircle2, Circle, History, Loader2, PenLine, Search, Zap } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 
@@ -6,12 +6,14 @@ import {
   api,
   atLeast,
   type DebugDraft,
+  type DebugMode,
   type DebugResult,
   type DebugStep,
   type DocumentSummary,
   type PostmortemMatch,
   type Role,
 } from "../api";
+import AgentSteps, { type LiveStep } from "./AgentSteps";
 import { MatchList } from "./PostmortemsPanel";
 import Redacted from "./Redacted";
 import Report from "./Report";
@@ -22,32 +24,72 @@ const LONG_QUESTION_CHARS = 1500;
 type Step = DebugStep | "privacy";
 type StepState = { state: "active" | "done"; detail: string | null };
 
-const STEPS: { key: Step; label: string; hint?: string }[] = [
-  { key: "privacy", label: "Redacting secrets and personal data" },
-  { key: "search", label: "Searching chats, docs, issues and code" },
+type StepDef = { key: Step; label: string; hint?: string };
+
+const PRIVACY: StepDef = { key: "privacy", label: "Redacting secrets and personal data" };
+const CHECKS: StepDef[] = [
   { key: "analyze", label: "Analyzing the evidence", hint: "the answer starts streaming once the model has read it" },
   { key: "quotes", label: "Checking every quote against its source" },
   { key: "claims", label: "Checking each cause is backed by its evidence" },
 ];
+const QUICK_STEPS: StepDef[] = [PRIVACY, { key: "search", label: "Searching chats, docs, issues and code" }, ...CHECKS];
 
-function StepList({ steps }: { steps: Partial<Record<Step, StepState>> }) {
+const MODES: { key: DebugMode; label: string; icon: typeof Zap; hint: string }[] = [
+  { key: "quick", label: "Quick analysis", icon: Zap, hint: "One search, then the analysis." },
+  {
+    key: "investigate",
+    label: "Investigate",
+    icon: Bot,
+    hint: "An agent decides what to look at (code, commits, CI/CD, incidents, past postmortems) before the analysis. Slower: several minutes on a local model.",
+  },
+];
+const MODE_KEY = "devlens.debugMode";
+
+function StepRow({ def, s }: { def: StepDef; s?: StepState }) {
+  const state = s?.state ?? "pending";
+  const Icon = state === "done" ? CheckCircle2 : state === "active" ? Loader2 : Circle;
+  const detail = s?.detail ?? (state === "active" ? def.hint : null);
+  return (
+    <div className={`step ${state}`}>
+      <Icon size={15} className={state === "active" ? "spin" : undefined} />
+      <span>
+        {def.label}
+        {detail && <span className="detail"> · {detail}</span>}
+      </span>
+    </div>
+  );
+}
+
+function StepList({
+  steps,
+  mode,
+  agentSteps,
+}: {
+  steps: Partial<Record<Step, StepState>>;
+  mode: DebugMode;
+  agentSteps: LiveStep[];
+}) {
+  if (mode === "quick")
+    return (
+      <div className="steps" aria-live="polite">
+        {QUICK_STEPS.map((def) => (
+          <StepRow key={def.key} def={def} s={steps[def.key]} />
+        ))}
+      </div>
+    );
+  const planning = steps.plan;
+  const gathered = steps.search?.state === "done";
   return (
     <div className="steps" aria-live="polite">
-      {STEPS.map(({ key, label, hint }) => {
-        const s = steps[key];
-        const state = s?.state ?? "pending";
-        const Icon = state === "done" ? CheckCircle2 : state === "active" ? Loader2 : Circle;
-        const detail = s?.detail ?? (state === "active" ? hint : null);
-        return (
-          <div key={key} className={`step ${state}`}>
-            <Icon size={15} className={state === "active" ? "spin" : undefined} />
-            <span>
-              {label}
-              {detail && <span className="detail"> · {detail}</span>}
-            </span>
-          </div>
-        );
-      })}
+      <StepRow def={PRIVACY} s={steps.privacy} />
+      {agentSteps.length > 0 && <AgentSteps steps={agentSteps} />}
+      {planning && !gathered && (
+        <StepRow def={{ key: "plan", label: "Deciding what to look at next", hint: "the model picks the next tool" }} s={planning} />
+      )}
+      <StepRow def={{ key: "search", label: "Gathering what it found" }} s={steps.search} />
+      {CHECKS.map((def) => (
+        <StepRow key={def.key} def={def} s={steps[def.key]} />
+      ))}
     </div>
   );
 }
@@ -90,6 +132,16 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
   const [elapsed, setElapsed] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<DebugMode>(() => {
+    try {
+      return localStorage.getItem(MODE_KEY) === "investigate" ? "investigate" : "quick";
+    } catch {
+      return "quick";
+    }
+  });
+  // The mode of the run on screen, which the switch can change under it.
+  const [runMode, setRunMode] = useState<DebugMode>(mode);
+  const [agentSteps, setAgentSteps] = useState<LiveStep[]>([]);
   // Past postmortems like this bug: back in about a second, long before the analysis.
   const [seenBefore, setSeenBefore] = useState<PostmortemMatch[] | null>(null);
   const abort = useRef<AbortController | null>(null);
@@ -111,12 +163,14 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
     setDraft(null);
     setElapsed(null);
     setSteps({ privacy: { state: "active", detail: null } });
+    setAgentSteps([]);
+    setRunMode(mode);
     setBusy(true);
     setSeenBefore(null);
     if (question.trim().length >= 10)
       api.findFix(projectId, question.trim()).then(setSeenBefore, () => setSeenBefore(null));
     try {
-      for await (const ev of api.debugStream(projectId, question, controller.signal)) {
+      for await (const ev of api.debugStream(projectId, question, controller.signal, mode)) {
         if (ev.event === "run") {
           const n = ev.data.redactions;
           setSteps({ privacy: { state: "done", detail: n ? `${n} item${n === 1 ? "" : "s"} redacted` : "Nothing to redact" } });
@@ -124,7 +178,7 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
           const { step, state, detail } = ev.data;
           setSteps((s) => {
             const next = { ...s, [step]: { state, detail } };
-            // A widened search starts the analysis over.
+            // A widened search starts the analysis over (quick mode only).
             if (step === "search" && state === "active") {
               delete next.analyze;
               delete next.quotes;
@@ -133,6 +187,9 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
             }
             return next;
           });
+        } else if (ev.event === "agent_step") {
+          const step = ev.data;
+          setAgentSteps((list) => [...list.filter((x) => x.n !== step.n), step].sort((a, b) => a.n - b.n));
         } else if (ev.event === "draft") {
           setDraft(ev.data);
         } else if (ev.event === "done") {
@@ -182,11 +239,35 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
             chats instead, so they're searched and can be cited.
           </Alert>
         )}
+        <div className="debug-mode">
+          <div className="segmented" role="group" aria-label="How to analyze">
+            {MODES.map(({ key, label, icon: Icon }) => (
+              <button
+                key={key}
+                type="button"
+                className={mode === key ? "on" : ""}
+                aria-pressed={mode === key}
+                disabled={busy}
+                onClick={() => {
+                  setMode(key);
+                  try {
+                    localStorage.setItem(MODE_KEY, key);
+                  } catch {
+                    /* only a convenience */
+                  }
+                }}
+              >
+                <Icon size={14} /> {label}
+              </button>
+            ))}
+          </div>
+          <p className="hint">{MODES.find((m) => m.key === mode)!.hint}</p>
+        </div>
         <div className="row spread">
           <p className="hint">Secrets and personal data are redacted before your question reaches the model.</p>
           <button type="submit" disabled={busy || !question.trim()}>
-            {busy ? <Loader2 size={16} className="spin" /> : <Search size={16} />}
-            {busy ? "Analyzing…" : "Analyze"}
+            {busy ? <Loader2 size={16} className="spin" /> : mode === "investigate" ? <Bot size={16} /> : <Search size={16} />}
+            {busy ? (runMode === "investigate" ? "Investigating…" : "Analyzing…") : mode === "investigate" ? "Investigate" : "Analyze"}
           </button>
         </div>
       </form>
@@ -204,7 +285,7 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
           <MatchList projectId={projectId} matches={seenBefore} />
         </section>
       )}
-      {steps && (busy || !result) && <StepList steps={steps} />}
+      {steps && (busy || !result) && <StepList steps={steps} mode={runMode} agentSteps={agentSteps} />}
       {busy && (
         <p className="hint">
           You can leave this page: the analysis keeps running and lands in <Link to="../history">Debug history</Link>.

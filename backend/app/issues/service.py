@@ -75,7 +75,7 @@ async def _draft_debug(session, project_id: str, run_id: str, item: int) -> dict
         evidence = c.get("evidence", [])[:MAX_EVIDENCE]
         if evidence:
             block.append("**Evidence**\n" + "\n\n".join(
-                f"{_quote(e['excerpt'])}\n— _{titles.get(e['document_id'], 'source')}_" for e in evidence
+                f"{_quote(e['excerpt'])}\n— _{titles.get(e['document_id']) or e.get('title') or 'source'}_" for e in evidence
             ))
         parts.append("\n\n".join(block))
     for heading, key in (("Suggested fixes", "suggested_fixes"), ("How to verify", "verification_steps")):

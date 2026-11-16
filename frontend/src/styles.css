@@ -2980,7 +2980,14 @@ button.link:hover:not(:disabled) {
     grid-template-columns: minmax(340px, 440px) minmax(0, 1fr);
     grid-template-areas:
       "name activity"
+      "mcp activity"
       "danger activity";
+    /* The tall activity list mustn't spread the left-hand cards apart. */
+    grid-template-rows: auto auto 1fr;
+  }
+
+  .settings-mcp {
+    grid-area: mcp;
   }
 
   .settings-name {
@@ -3577,4 +3584,178 @@ textarea.issue-body {
   font-size: 0.8rem;
   line-height: 1.5;
   resize: vertical;
+}
+
+/* Debug: quick analysis or the investigation agent */
+
+.debug-mode {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.8rem;
+}
+
+.debug-mode .segmented button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.debug-mode .hint {
+  flex: 1 1 18rem;
+  margin: 0;
+}
+
+.agent-steps {
+  list-style: none;
+  margin: 0.15rem 0 0.25rem;
+  padding: 0 0 0 0.15rem;
+  display: grid;
+  gap: 0;
+}
+
+.agent-step {
+  display: grid;
+  grid-template-columns: 1.6rem minmax(0, 1fr);
+  gap: 0.5rem;
+  position: relative;
+  padding-bottom: 0.55rem;
+}
+
+/* The line joining one step to the next. */
+.agent-step:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: calc(0.8rem - 1px);
+  top: 1.65rem;
+  bottom: 0.1rem;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--border);
+}
+
+.agent-step-icon {
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--surface-2);
+  color: var(--text-2);
+  border: 1px solid var(--border);
+}
+
+.agent-step.active .agent-step-icon {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: transparent;
+}
+
+.agent-step-body {
+  min-width: 0;
+  padding-top: 0.2rem;
+  font-size: 0.82rem;
+  color: var(--text-2);
+}
+
+.agent-step-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.5rem;
+}
+
+.agent-step-head strong {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.agent-step-input {
+  font-size: 0.76rem;
+  padding: 0.05rem 0.4rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-step-thought {
+  margin: 0.15rem 0 0;
+  font-style: italic;
+  color: var(--text-2);
+}
+
+.agent-step-result {
+  margin: 0.15rem 0 0;
+  color: var(--text-3);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.agent-step-sources {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.agent-trace {
+  margin: 0.1rem 0 0.6rem;
+}
+
+.agent-trace[open] > summary {
+  margin-bottom: 0.5rem;
+}
+
+.agent-trace[open] > summary svg:first-child {
+  transform: rotate(90deg);
+}
+
+.agent-trace > summary svg {
+  color: var(--text-3);
+  transition: transform 0.15s ease;
+}
+
+/* Profile: MCP tokens */
+
+.token-form {
+  align-items: flex-end;
+}
+
+.token-form label.grow {
+  flex: 1 1 14rem;
+}
+
+.copy-block {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.copy-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.3rem 0.4rem 0.3rem 0.75rem;
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: var(--text-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.copy-block pre {
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-all;
 }
