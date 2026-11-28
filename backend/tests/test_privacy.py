@@ -10,6 +10,9 @@ from app.privacy.service import sanitize
     ("postgresql://admin:hunter2@db.internal:5432/app", "CONNECTION_STRING"),
     ("password=SuperSecret123", "ASSIGNED_SECRET"),
     ("Authorization: Bearer abcdefghijklmnop1234", "BEARER_TOKEN"),
+    ("sk_live_" + "51Hx8ZqLkT9vB2nRwYp4Ma", "STRIPE_KEY"),
+    ("rk_test_" + "4eC39HqLyjWDarjtT1zdp7dc", "STRIPE_KEY"),
+    ("whsec_" + "abcdefghijklmnopqrstuvwx1234", "STRIPE_WEBHOOK_SECRET"),
 ])
 def test_secrets_are_redacted(secret, label):
     result = sanitize(f"error near {secret} in config", detect_pii=False)
