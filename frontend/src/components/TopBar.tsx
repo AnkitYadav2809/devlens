@@ -1,10 +1,36 @@
-import { BarChart3, FolderOpen, LogOut, UserRound } from "lucide-react";
+import { BarChart3, FolderOpen, LogOut, Monitor, Moon, Sun, UserRound } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 
 import { useAuth } from "../auth";
+import { useTheme, type Theme } from "../theme";
 import SystemBanner from "./SystemBanner";
 import { Avatar, LogoMark } from "./ui";
+
+const THEMES: { value: Theme; label: string; Icon: typeof Sun }[] = [
+  { value: "light", label: "Light", Icon: Sun },
+  { value: "dark", label: "Dark", Icon: Moon },
+  { value: "system", label: "System", Icon: Monitor },
+];
+
+function ThemePicker() {
+  const [theme, setTheme] = useTheme();
+  return (
+    <div className="theme-picker" role="radiogroup" aria-label="Theme">
+      {THEMES.map(({ value, label, Icon }) => (
+        <button
+          key={value}
+          role="radio"
+          aria-checked={theme === value}
+          className={theme === value ? "active" : ""}
+          onClick={() => setTheme(value)}
+        >
+          <Icon size={14} /> {label}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 function UserMenu() {
   const { user, logout } = useAuth();
@@ -33,6 +59,8 @@ function UserMenu() {
             <strong>{user.display_name || "Signed in as"}</strong>
             {user.email}
           </div>
+          <div className="menu-section">Theme</div>
+          <ThemePicker />
           <button
             role="menuitem"
             onClick={() => {
