@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -37,6 +38,18 @@ from app.db.session import SessionLocal, engine, run_migrations
 from app.mcp_server import mcp_endpoint
 
 
+def _warm_up() -> None:
+    from app.media import tts
+    from app.privacy.service import sanitize
+
+    try:
+        sanitize("Warm-up: Alice in Berlin.")  # loads the name model (seconds, once)
+        if tts.available():
+            tts._voice()
+    except Exception as exc:  # warming up is only an optimisation
+        logging.getLogger("devlens").warning("Warm-up skipped: %s", type(exc).__name__)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     for name in ("NAME_HASH_KEY", "CONNECTOR_SECRET_KEY"):
@@ -45,6 +58,9 @@ async def lifespan(app: FastAPI):
             # of known names, or every connector's stored token.
             logging.getLogger("devlens").warning("%s is not set; set it so rotating JWT_SECRET is safe", name)
     await run_migrations()
+    # Load the voice and the redaction model in the background, so the first spoken answer (and the
+    # first redaction) doesn't wait seconds for them. Startup doesn't wait for this.
+    warmup = asyncio.create_task(asyncio.to_thread(_warm_up))
     async with open_checkpointer() as checkpointer:
         app.state.checkpointer = checkpointer
         app.state.debug_graph = build_debug_graph(checkpointer)

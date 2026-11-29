@@ -423,6 +423,10 @@ export function useSpokenAnswers(projectId: string) {
   const streaming = useRef(false);
   const buffer = useRef("");
   const queue = useRef<Promise<Blob | null>[]>([]);
+  // Sentences are fetched strictly one after another. Fetching them all at once let later ones
+  // reach the voice first, so a long answer's first words waited behind the rest. One takes
+  // ~0.3 s to make and ~5 s to say, so the next is always ready before it's needed.
+  const chain = useRef<Promise<unknown>>(Promise.resolve());
   const playing = useRef(false);
   const generation = useRef(0);
   const controller = useRef(new AbortController());
@@ -437,6 +441,7 @@ export function useSpokenAnswers(projectId: string) {
     controller.current = new AbortController();
     buffer.current = "";
     queue.current = [];
+    chain.current = Promise.resolve();
     playing.current = false;
     streaming.current = false;
     setSpeakingId(null);
@@ -489,8 +494,12 @@ export function useSpokenAnswers(projectId: string) {
   const enqueue = useCallback(
     (sentence: string) => {
       if (!/[A-Za-z0-9]/.test(sentence)) return;
-      // Fetched now, so it's ready by the time the sentence before it finishes.
-      queue.current.push(api.speech(projectId, sentence.trim(), controller.current.signal));
+      const signal = controller.current.signal;
+      const audio = chain.current
+        .catch(() => undefined)
+        .then(() => (signal.aborted ? null : api.speech(projectId, sentence.trim(), signal)));
+      chain.current = audio;
+      queue.current.push(audio);
       playNext();
     },
     [projectId, playNext],
