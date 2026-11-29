@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -27,6 +28,7 @@ from app.api.v1.oauth import router as oauth_router
 from app.api.v1.projects import router as projects_router
 from app.api.v1.system import router as system_router
 from app.core import jobs
+from app.core.config import settings
 from app.core.errors import register_error_handlers
 from app.core.rate_limit import get_redis
 from app.core.telemetry import RequestContextMiddleware, setup_logging, setup_tracing
@@ -36,6 +38,11 @@ from app.mcp_server import mcp_endpoint
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    for name in ("NAME_HASH_KEY", "CONNECTOR_SECRET_KEY"):
+        if not getattr(settings, name):
+            # Derived from JWT_SECRET instead: rotating that would then silently break redaction
+            # of known names, or every connector's stored token.
+            logging.getLogger("devlens").warning("%s is not set; set it so rotating JWT_SECRET is safe", name)
     await run_migrations()
     async with open_checkpointer() as checkpointer:
         app.state.checkpointer = checkpointer

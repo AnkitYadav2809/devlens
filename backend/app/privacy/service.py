@@ -116,14 +116,41 @@ def _name_variants(name: str) -> list[str]:
 
 
 # Keyed so the stored hashes can't be matched against a public list of name hashes.
-_NAME_KEY = hmac.new(settings.JWT_SECRET.encode(), b"devlens-name-hash", hashlib.sha256).digest()
 _WORD = re.compile(r"[\w'][\w'.-]*")
 MAX_NAME_WORDS = 4
 
 
+@lru_cache(maxsize=4)
+def _name_keys(name_hash_key: str, jwt_secret: str) -> tuple[bytes, ...]:
+    """The key new hashes are made with, then any older key still accepted when matching.
+
+    NAME_HASH_KEY is its own secret, so rotating JWT_SECRET (signing tokens) no longer silently
+    stops known names being redacted. Before it existed, the key came from JWT_SECRET; hashes
+    stored then still match as long as JWT_SECRET is unchanged. They can't be re-made: only
+    hashes are stored, never the names.
+    """
+    legacy = hmac.new(jwt_secret.encode(), b"devlens-name-hash", hashlib.sha256).digest()
+    if not name_hash_key:
+        return (legacy,)
+    current = hmac.new(name_hash_key.encode(), b"devlens-name-hash", hashlib.sha256).digest()
+    return (current, legacy)
+
+
+def _keys() -> tuple[bytes, ...]:
+    return _name_keys(settings.NAME_HASH_KEY, settings.JWT_SECRET)
+
+
+def _hash_with(key: bytes, phrase: str) -> str:
+    return hmac.new(key, " ".join(phrase.lower().split()).encode(), hashlib.sha256).hexdigest()
+
+
 def name_hash(phrase: str) -> str:
-    normalized = " ".join(phrase.lower().split())
-    return hmac.new(_NAME_KEY, normalized.encode(), hashlib.sha256).hexdigest()
+    """The hash stored for a name: made with the current key."""
+    return _hash_with(_keys()[0], phrase)
+
+
+def _matches(phrase: str, hashes: set[str]) -> bool:
+    return any(_hash_with(key, phrase) in hashes for key in _keys())
 
 
 def name_hashes(names: Iterable[str]) -> list[str]:
@@ -138,7 +165,7 @@ def _detect_hashed_names(text: str, hashes: set[str]) -> list[Finding]:
     for i in range(len(words)):
         for j in range(i, min(i + MAX_NAME_WORDS, len(words))):
             start, end = words[i].start(), words[j].end()
-            if name_hash(text[start:end]) in hashes:
+            if _matches(text[start:end], hashes):
                 findings.append(Finding("PERSON", start, end))
     return findings
 

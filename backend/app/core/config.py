@@ -95,6 +95,12 @@ class Settings(BaseSettings):
     SMTP_FROM: str = "DevLens <no-reply@localhost>"
     SMTP_STARTTLS: bool = True
 
+    # Keys the stored hashes of chat participants' names (so names typed later are still
+    # redacted). Its own secret: rotating JWT_SECRET doesn't affect it. Empty falls back to a key
+    # derived from JWT_SECRET, as before it existed; hashes made that way keep matching after
+    # it's set, as long as JWT_SECRET stays the same.
+    NAME_HASH_KEY: str = ""
+
     # Connectors. Tokens are encrypted with this key; when empty it's derived from JWT_SECRET,
     # so rotating JWT_SECRET then means re-entering every connector's token.
     CONNECTOR_SECRET_KEY: str = ""

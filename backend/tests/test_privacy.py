@@ -125,3 +125,23 @@ def test_more_credential_formats_are_redacted(text, label):
 ])
 def test_identifiers_and_code_stay_readable(text):
     assert _sanitize(text, detect_pii=False).text == text
+
+
+def test_name_hash_key_is_independent_of_jwt_secret_and_old_hashes_still_match(monkeypatch):
+    from app.privacy import service
+
+    monkeypatch.setattr(service.settings, "NAME_HASH_KEY", "")
+    monkeypatch.setattr(service.settings, "JWT_SECRET", "jwt-one-" + "x" * 32)
+    legacy = set(service.name_hashes(["Priya Raman"]))  # stored before NAME_HASH_KEY existed
+
+    monkeypatch.setattr(service.settings, "NAME_HASH_KEY", "name-key-" + "y" * 32)
+    current = set(service.name_hashes(["Arjun Mehta"]))
+    assert not current & legacy
+    text = "priya said arjun pushed the fix"
+    redacted = service.sanitize(text, detect_pii=False, known_name_hashes=legacy | current).text
+    assert redacted == "<PERSON> said <PERSON> pushed the fix"
+
+    # Rotating JWT_SECRET no longer breaks names hashed with NAME_HASH_KEY.
+    monkeypatch.setattr(service.settings, "JWT_SECRET", "jwt-two-" + "z" * 32)
+    redacted = service.sanitize(text, detect_pii=False, known_name_hashes=legacy | current).text
+    assert redacted == "priya said <PERSON> pushed the fix"
