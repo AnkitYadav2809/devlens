@@ -1,0 +1,11 @@
+# OpenTelemetry: traces, metrics and trace ids in logs, sent over OTLP/HTTP when
+# OTEL_EXPORTER_OTLP_ENDPOINT is set (docker compose --profile monitoring sets it up).
+# Installed in the Docker image; optional for local development. The SDK matches the
+# opentelemetry-api version in requirements.lock.txt; pip picks matching instrumentations.
+opentelemetry-sdk==1.45.1
+opentelemetry-exporter-otlp-proto-http==1.45.1
+opentelemetry-instrumentation-fastapi
+opentelemetry-instrumentation-sqlalchemy
+opentelemetry-instrumentation-httpx
+opentelemetry-instrumentation-redis
+opentelemetry-instrumentation-logging

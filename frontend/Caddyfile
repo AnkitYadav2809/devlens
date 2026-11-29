@@ -1,0 +1,38 @@
+# SITE_ADDRESS: a domain name (devlens.example.com) for automatic HTTPS via Let's Encrypt,
+# or ":80" (the default) for plain HTTP, e.g. behind another proxy or on a private network.
+{$SITE_ADDRESS::80} {
+	encode zstd gzip
+
+	@backend path /api/* /mcp /mcp/* /health /ready
+	handle @backend {
+		reverse_proxy {$API_UPSTREAM:api:8000} {
+			# Answers and analyses stream as server-sent events: pass each piece on at once.
+			flush_interval -1
+			# Long local-model runs: don't cut a quiet stream.
+			transport http {
+				read_timeout 15m
+			}
+		}
+	}
+
+	handle {
+		root * /srv
+		# Hashed assets never change; the page itself is always revalidated.
+		@assets path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		try_files {path} /index.html
+		file_server
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		# The microphone for voice questions, on this site only; nothing else.
+		Permissions-Policy "microphone=(self), camera=(), geolocation=(), payment=(), usb=()"
+		# Fonts come from Google Fonts; screenshots, masked previews and speech are data:/blob: URLs.
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+		-Server
+	}
+}

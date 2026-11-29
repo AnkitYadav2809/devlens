@@ -32,6 +32,7 @@ from app.ai.llm import json_llm
 from app.ai.prompts import agent_prompt
 from app.ai.usage import usage_scope
 from app.core.config import settings
+from app.core.telemetry import traced_node
 from app.debugging.service import finish_debug_run
 from app.knowledge.retrieval import Evidence, fit_to_context
 from app.privacy.service import sanitize
@@ -298,16 +299,16 @@ async def persist(state: InvestigateState) -> InvestigateState:
 
 def build_investigate_graph(checkpointer=None):
     graph = StateGraph(InvestigateState)
-    graph.add_node("sanitize_input", sanitize_input)
-    graph.add_node("kickoff", kickoff)
-    graph.add_node("plan", plan)
-    graph.add_node("act", act)
-    graph.add_node("gather", gather)
-    graph.add_node("analyze_issue", analyze_issue)
-    graph.add_node("verify_findings", verify_findings)
-    graph.add_node("verify_claims", verify_claims)
-    graph.add_node("finish", finish)
-    graph.add_node("persist", persist)
+    graph.add_node("sanitize_input", traced_node("sanitize_input", sanitize_input))
+    graph.add_node("kickoff", traced_node("kickoff", kickoff))
+    graph.add_node("plan", traced_node("plan", plan))
+    graph.add_node("act", traced_node("act", act))
+    graph.add_node("gather", traced_node("gather", gather))
+    graph.add_node("analyze_issue", traced_node("analyze_issue", analyze_issue))
+    graph.add_node("verify_findings", traced_node("verify_findings", verify_findings))
+    graph.add_node("verify_claims", traced_node("verify_claims", verify_claims))
+    graph.add_node("finish", traced_node("finish", finish))
+    graph.add_node("persist", traced_node("persist", persist))
 
     graph.add_edge(START, "sanitize_input")
     graph.add_edge("sanitize_input", "kickoff")

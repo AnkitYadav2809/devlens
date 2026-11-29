@@ -25,8 +25,18 @@ class Settings(BaseSettings):
     # Jobs the worker runs at once. They share one local model, so more mostly means slower.
     WORKER_MAX_JOBS: int = 2
 
+    # Logs: "text" for a terminal, "json" (one object per line) for a log collector.
+    LOG_LEVEL: str = "INFO"
+    LOG_FORMAT: str = Field(default="text", pattern="^(text|json)$")
+    # OpenTelemetry collector (OTLP over HTTP), e.g. http://lgtm:4318. Empty turns tracing off.
+    OTEL_EXPORTER_OTLP_ENDPOINT: str = ""
+
     RATE_LIMIT_PER_MINUTE: int = 10
     LOGIN_RATE_LIMIT_PER_MINUTE: int = 5
+
+    # Anyone who can reach the server may create an account. Turn off once the team has signed up:
+    # then only people with a pending project invite can register (with the invited address).
+    ALLOW_REGISTRATION: bool = True
 
     # No default: a guessable signing key would let anyone mint tokens.
     JWT_SECRET: str = Field(min_length=32)

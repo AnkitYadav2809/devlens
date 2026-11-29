@@ -19,6 +19,13 @@ What a team gets:
 - **Overview** per project, **weekly digest** emails, and **Insights** dashboards for usage, cost and quality.
 - **Teams**: invites, admin/member/viewer roles, audit log, profiles, 30-day sessions.
 
+## Deploying
+
+Everything runs in Docker Compose on one machine, including the local model: see
+[DEPLOY.md](DEPLOY.md) for a free setup (Oracle Cloud's Always Free ARM VM), HTTPS, backups,
+and monitoring with Grafana (traces, metrics and logs over OpenTelemetry). For development,
+`docker compose up -d` still starts only PostgreSQL and Redis.
+
 ## Layout
 
 ```

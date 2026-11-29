@@ -1,7 +1,8 @@
 import { FileSearch, Lock, ShieldCheck } from "lucide-react";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
+import { api } from "../api";
 import { useAuth } from "../auth";
 import { Alert, LogoMark } from "../components/ui";
 
@@ -73,6 +74,13 @@ interface AuthFormProps {
 export function AuthForm({ email: fixedEmail, initialMode = "login" }: AuthFormProps) {
   const { login, register } = useAuth();
   const [mode, setMode] = useState(initialMode);
+  // Invite pages pin the email and may always create an account; the plain sign-in page only
+  // offers it when the server allows open sign-up.
+  const [canRegister, setCanRegister] = useState(Boolean(fixedEmail));
+  useEffect(() => {
+    if (fixedEmail) return;
+    api.authConfig().then((c) => setCanRegister(c.registration_open), () => setCanRegister(true));
+  }, [fixedEmail]);
   const [email, setEmail] = useState(fixedEmail ?? "");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -126,6 +134,9 @@ export function AuthForm({ email: fixedEmail, initialMode = "login" }: AuthFormP
       <button type="submit" disabled={busy}>
         {busy ? "Please wait…" : mode === "login" ? "Sign in" : "Create account"}
       </button>
+      {mode === "login" && !canRegister ? (
+        <p className="auth-switch">Sign-up is by invitation only: ask a project admin to invite you.</p>
+      ) : (
       <p className="auth-switch">
         {mode === "login" ? "New to DevLens? " : "Already have an account? "}
         <button
@@ -139,6 +150,7 @@ export function AuthForm({ email: fixedEmail, initialMode = "login" }: AuthFormP
           {mode === "login" ? "Create an account" : "Sign in"}
         </button>
       </p>
+      )}
     </form>
   );
 }

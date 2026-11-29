@@ -1,6 +1,8 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
 from starlette.routing import Route
 
 from app.agent.graph import build_investigate_graph
@@ -27,7 +29,8 @@ from app.api.v1.system import router as system_router
 from app.core import jobs
 from app.core.errors import register_error_handlers
 from app.core.rate_limit import get_redis
-from app.db.session import run_migrations
+from app.core.telemetry import RequestContextMiddleware, setup_logging, setup_tracing
+from app.db.session import SessionLocal, engine, run_migrations
 from app.mcp_server import mcp_endpoint
 
 
@@ -46,8 +49,11 @@ async def lifespan(app: FastAPI):
             await get_redis().aclose()
 
 
+setup_logging()
 app = FastAPI(title="DevLens", lifespan=lifespan)
 register_error_handlers(app)
+app.add_middleware(RequestContextMiddleware)
+setup_tracing("devlens-api", app=app, engine=engine)
 app.include_router(auth_router, prefix="/api/v1")
 app.include_router(projects_router, prefix="/api/v1")
 app.include_router(imports_router, prefix="/api/v1")
@@ -73,4 +79,24 @@ for _path in ("/mcp", "/mcp/"):
 
 @app.get("/health")
 async def health():
+    """Liveness: the process is up. Container health checks and uptime monitors use this."""
     return {"status": "ok"}
+
+
+@app.get("/ready")
+async def ready():
+    """Readiness: the database and Redis answer. 503 while either is down."""
+    checks = {}
+    try:
+        async with SessionLocal() as session:
+            await session.execute(text("SELECT 1"))
+        checks["database"] = "ok"
+    except Exception as exc:
+        checks["database"] = type(exc).__name__
+    try:
+        await get_redis().ping()
+        checks["redis"] = "ok"
+    except Exception as exc:
+        checks["redis"] = type(exc).__name__
+    ok = all(v == "ok" for v in checks.values())
+    return JSONResponse({"status": "ok" if ok else "unavailable", **checks}, status_code=200 if ok else 503)

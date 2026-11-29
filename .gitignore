@@ -12,3 +12,7 @@ dist/
 
 # Local speech models (Piper voices, Whisper downloads)
 backend/models/
+
+# Production secrets and database backups
+deploy/.env.production
+backups/

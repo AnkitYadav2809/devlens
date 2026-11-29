@@ -1,0 +1,10 @@
+# Loads deploy/grafana/dashboards/*.json into Grafana (the lgtm service) under "DevLens".
+apiVersion: 1
+providers:
+  - name: devlens
+    folder: DevLens
+    type: file
+    disableDeletion: true
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/dashboards/devlens

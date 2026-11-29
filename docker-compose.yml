@@ -1,19 +1,163 @@
+# DevLens services.
+#
+#   Development (what it always did): Postgres + Redis for a backend run from source
+#     docker compose up -d
+#
+#   Everything in containers, on one machine (see DEPLOY.md):
+#     docker compose --env-file deploy/.env.production --profile app --profile ollama up -d --build
+#   add --profile monitoring for Grafana with traces, metrics and logs.
+#
+# Only the web server is reachable from outside. Postgres and Redis listen on this machine
+# only (for development tools); Ollama, the API and Grafana's collector are internal.
+name: devlens
+
+x-backend: &backend
+  build: ./backend
+  image: devlens-backend:latest
+  env_file:
+    - ${DEVLENS_ENV_FILE:-backend/.env}
+  environment:
+    DATABASE_URL: postgresql+psycopg://devlens:${POSTGRES_PASSWORD:-devlens}@postgres:5432/devlens
+    REDIS_URL: redis://:${REDIS_PASSWORD:-}@redis:6379/0
+    OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+    LOG_FORMAT: json
+  volumes:
+    # Whisper's speech model downloads here on first use (~500 MB for "small").
+    - models:/home/app/.cache/huggingface
+  restart: unless-stopped
+  profiles: [app]
+
 services:
   postgres:
     image: pgvector/pgvector:pg16
     environment:
       POSTGRES_USER: devlens
-      POSTGRES_PASSWORD: devlens
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-devlens}
       POSTGRES_DB: devlens
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U devlens -d devlens"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
 
   redis:
     image: redis:7
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    # A password when REDIS_PASSWORD is set (always, in production); none in development.
+    command: ["sh", "-c", "exec redis-server --appendonly yes $${REDIS_PASSWORD:+--requirepass \"$$REDIS_PASSWORD\"}"]
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli $${REDIS_PASSWORD:+-a \"$$REDIS_PASSWORD\"} --no-auth-warning ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  api:
+    <<: *backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+        required: false
+    mem_limit: ${API_MEMORY:-4g}
+
+  worker:
+    <<: *backend
+    command: ["arq", "app.worker.WorkerSettings"]
+    healthcheck:
+      disable: true
+    depends_on:
+      api:
+        condition: service_healthy
+    mem_limit: ${WORKER_MEMORY:-4g}
+
+  web:
+    build: ./frontend
+    image: devlens-web:latest
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - caddydata:/data
+      - caddyconfig:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    profiles: [app]
+
+  # The local model server. Leave this profile off to use an Ollama running elsewhere
+  # (set OLLAMA_BASE_URL in the env file).
+  ollama:
+    image: ollama/ollama:latest
+    environment:
+      # CPU-only machines: one request at a time; the chat and embedding models both stay loaded.
+      OLLAMA_MAX_LOADED_MODELS: ${OLLAMA_MAX_LOADED_MODELS:-2}
+      OLLAMA_NUM_PARALLEL: ${OLLAMA_NUM_PARALLEL:-1}
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-30m}
+    volumes:
+      - ollama:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    mem_limit: ${OLLAMA_MEMORY:-10g}
+    restart: unless-stopped
+    profiles: [ollama]
+
+  # Downloads the chat and embedding models named in the env file once, then exits.
+  ollama-pull:
+    image: ollama/ollama:latest
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    env_file:
+      - ${DEVLENS_ENV_FILE:-backend/.env}
+    entrypoint: ["sh", "-c", "ollama pull \"$$OLLAMA_MODEL\" && ollama pull \"$$OLLAMA_EMBED_MODEL\""]
+    depends_on:
+      ollama:
+        condition: service_healthy
+    restart: "no"
+    profiles: [ollama]
+
+  # Grafana with an OpenTelemetry collector, Prometheus (metrics), Tempo (traces) and Loki
+  # (logs) in one container. Grafana listens on this machine only: open it through an SSH
+  # tunnel (ssh -L 3000:localhost:3000 your-server), never publicly.
+  lgtm:
+    image: grafana/otel-lgtm:latest
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - lgtm:/data
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards/devlens:ro
+      - ./deploy/grafana/devlens-dashboards.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/devlens.yaml:ro
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+    mem_limit: ${LGTM_MEMORY:-2g}
+    restart: unless-stopped
+    profiles: [monitoring]
 
 volumes:
   pgdata:
+  redisdata:
+  models:
+  ollama:
+  caddydata:
+  caddyconfig:
+  lgtm:

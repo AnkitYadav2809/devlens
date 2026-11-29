@@ -808,6 +808,7 @@ export const api = {
     request<TokenResponse>("POST", "/auth/register", { email, password }),
   login: (email: string, password: string) => request<TokenResponse>("POST", "/auth/login", { email, password }),
   me: () => request<User>("GET", "/auth/me"),
+  authConfig: () => request<{ registration_open: boolean }>("GET", "/auth/config"),
   logout: () => fetch("/api/v1/auth/logout", { method: "POST", credentials: "same-origin" }).catch(() => {}),
   updateProfile: (display_name: string | null) => request<User>("PATCH", "/auth/me", { display_name }),
   changePassword: (current_password: string, new_password: string) =>

@@ -2,7 +2,6 @@
 
 Start it next to the API:  arq app.worker.WorkerSettings  (add --watch app while developing)
 """
-import logging
 from contextlib import AsyncExitStack
 
 from arq import cron, func
@@ -13,19 +12,20 @@ from app.core import jobs
 from app.core.config import settings
 from app.core.email import send_email
 from app.core.maintenance import run_retention
+from app.core.telemetry import setup_logging, setup_tracing
+from app.db.session import engine
 from app.digests import service as digests
 from app.evals import service as evals
 from app.incidents import service as incidents
 from app.postmortems import service as postmortems
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-# arq logs its own job lines; don't print them twice.
-logging.getLogger("arq").propagate = False
+setup_logging()
 
 HOUR = 3600
 
 
 async def startup(ctx: dict) -> None:
+    setup_tracing("devlens-worker", engine=engine)
     ctx["stack"] = stack = AsyncExitStack()
     ctx["checkpointer"] = await stack.enter_async_context(open_checkpointer())
 

@@ -24,6 +24,7 @@ from app.db.models import (
     EmailChangeToken,
     PasswordResetToken,
     Project,
+    ProjectInvite,
     ProjectMember,
     User,
 )
@@ -94,10 +95,30 @@ def _token_response(user_id: str) -> TokenResponse:
     )
 
 
+async def _has_open_invite(email: str) -> bool:
+    """Whether someone has invited this address to a project and the invite is still usable."""
+    async with SessionLocal() as session:
+        return bool(await session.scalar(
+            select(func.count()).select_from(ProjectInvite).where(
+                ProjectInvite.email == email,
+                ProjectInvite.accepted_at.is_(None),
+                ProjectInvite.expires_at > datetime.now(timezone.utc),
+            )
+        ))
+
+
+@router.get("/config")
+async def auth_config() -> dict:
+    """What the sign-in page should offer. Public."""
+    return {"registration_open": settings.ALLOW_REGISTRATION}
+
+
 @router.post("/register", response_model=TokenResponse, status_code=201)
 async def register(body: Credentials, response: Response) -> TokenResponse:
     email = body.email.lower()
     await check_rate_limit(f"register:{email}", limit=settings.LOGIN_RATE_LIMIT_PER_MINUTE)
+    if not settings.ALLOW_REGISTRATION and not await _has_open_invite(email):
+        raise HTTPException(status_code=403, detail="Sign-up is by invitation only on this server. Ask a project admin to invite you.")
     password_hash = await asyncio.to_thread(hash_password, body.password)
     async with SessionLocal() as session:
         user = User(email=email, password_hash=password_hash)

@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 import jwt
+import pytest
 
 from app.auth import security
 from app.core.config import settings
@@ -39,3 +40,24 @@ def test_link_tokens_are_random_and_stored_hashed():
     assert token not in token_hash
     assert security.hash_link_token(token) == token_hash
     assert security.new_link_token()[0] != token
+
+
+async def test_closed_registration_only_admits_invited_addresses(monkeypatch):
+    from fastapi import HTTPException
+
+    from app.api.v1 import auth as auth_api
+
+    monkeypatch.setattr(auth_api.settings, "ALLOW_REGISTRATION", False)
+
+    async def no_limit(*a, **k):
+        return None
+
+    async def invited(email):
+        return email == "invited@example.com"
+
+    monkeypatch.setattr(auth_api, "check_rate_limit", no_limit)
+    monkeypatch.setattr(auth_api, "_has_open_invite", invited)
+    with pytest.raises(HTTPException) as exc:
+        await auth_api.register(auth_api.Credentials(email="stranger@example.com", password="x" * 12), None)
+    assert exc.value.status_code == 403
+    assert (await auth_api.auth_config()) == {"registration_open": False}

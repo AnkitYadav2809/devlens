@@ -19,6 +19,7 @@ from app.ai.prompts import claim_check_prompt, debug_prompt
 from app.ai.schemas import ClaimJudgment, DebuggingReport
 from app.ai.usage import usage_scope
 from app.core.config import settings
+from app.core.telemetry import traced_node
 from app.debugging.service import finish_debug_run
 from app.knowledge.retrieval import CHARS_PER_TOKEN, Evidence, fit_to_context, retrieve_project_evidence
 from app.privacy.policy import SECRET_PATTERNS
@@ -345,15 +346,15 @@ async def persist_result(state: DebugState) -> DebugState:
 def build_debug_graph(checkpointer=None):
     graph = StateGraph(DebugState)
 
-    graph.add_node("sanitize_input", sanitize_input)
-    graph.add_node("retrieve_evidence", retrieve_evidence)
-    graph.add_node("analyze_issue", analyze_issue)
-    graph.add_node("verify_findings", verify_findings)
-    graph.add_node("verify_claims", verify_claims)
-    graph.add_node("mark_supported", mark_supported)
-    graph.add_node("insufficient_evidence", insufficient_evidence)
-    graph.add_node("model_failure", model_failure)
-    graph.add_node("persist_result", persist_result)
+    graph.add_node("sanitize_input", traced_node("sanitize_input", sanitize_input))
+    graph.add_node("retrieve_evidence", traced_node("retrieve_evidence", retrieve_evidence))
+    graph.add_node("analyze_issue", traced_node("analyze_issue", analyze_issue))
+    graph.add_node("verify_findings", traced_node("verify_findings", verify_findings))
+    graph.add_node("verify_claims", traced_node("verify_claims", verify_claims))
+    graph.add_node("mark_supported", traced_node("mark_supported", mark_supported))
+    graph.add_node("insufficient_evidence", traced_node("insufficient_evidence", insufficient_evidence))
+    graph.add_node("model_failure", traced_node("model_failure", model_failure))
+    graph.add_node("persist_result", traced_node("persist_result", persist_result))
 
     graph.add_edge(START, "sanitize_input")
     graph.add_edge("sanitize_input", "retrieve_evidence")

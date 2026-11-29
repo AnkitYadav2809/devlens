@@ -16,6 +16,7 @@ from uuid import UUID
 from langchain_core.callbacks import AsyncCallbackHandler
 from langchain_core.outputs import LLMResult
 
+from app.core.telemetry import record_model_call
 from app.db.models import ModelUsage
 from app.db.session import SessionLocal
 
@@ -44,6 +45,10 @@ def usage_scope(**fields):
 
 
 async def _record(scope: dict[str, Any], **row) -> None:
+    record_model_call(
+        feature=scope.get("feature", "unknown"), model=row["model"], status=row["status"],
+        latency_ms=row["latency_ms"], prompt_tokens=row["prompt_tokens"], completion_tokens=row["completion_tokens"],
+    )
     if not scope.get("project_id"):
         return
     try:
