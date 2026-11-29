@@ -13,6 +13,7 @@ from sqlalchemy import select
 
 from app.db.models import ActionRequest, AuditEvent, ChatMessage, DebugRun, Document, IssueLink, Postmortem
 from app.db.session import SessionLocal
+from app.learning import autotests
 
 MAX_EVIDENCE = 3
 MAX_TAGS = 6
@@ -120,7 +121,9 @@ async def from_debug_run(*, project_id: str, run_id: str, user_id: str) -> tuple
             lessons="\n".join(f"- {line}" for line in report.get("limitations") or []) or None,
             action_items=items, tags=_tags(list(titles.values())), created_by=user_id,
         )
-        return await _save(session, pm, user_id, {"debug_run_id": run_id})
+        saved = await _save(session, pm, user_id, {"debug_run_id": run_id})
+    await autotests.from_debug_run(project_id=project_id, run_id=run_id, user_id=user_id, origin="auto:postmortem")
+    return saved
 
 
 async def from_fix(*, project_id: str, fix_id: str, user_id: str) -> tuple[Postmortem, bool]:

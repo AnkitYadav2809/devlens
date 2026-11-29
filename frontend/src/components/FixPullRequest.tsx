@@ -107,12 +107,14 @@ export function fixLabel(fix: FixRequest): string {
     no_checks: "no checks ran", merge_blocked: "merge blocked", merged: "deploying",
     merged_no_runs: "merged", deployed: "deployed", deploy_failed: "deploy failed", closed: "closed",
   };
+  if (fix.result?.regression) return `${pr} · error back`;
   const said = stage[fix.result?.stage as FixStage];
   return said ? `${pr} · ${said}` : pr;
 }
 
 function tone(fix: FixRequest): "ok" | "warn" | "busy" | "" {
   const stage = fix.result?.stage;
+  if (fix.result?.regression) return "warn";
   if (stage === "deployed" || stage === "merged_no_runs") return "ok";
   if (fix.status === "failed" || ["checks_failed", "deploy_failed", "merge_blocked", "no_checks"].includes(stage ?? "")) return "warn";
   return isActive(fix) ? "busy" : "";

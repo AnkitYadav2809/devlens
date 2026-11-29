@@ -21,6 +21,7 @@ from app.api.v1.imports import router as imports_router
 from app.api.v1.incidents import router as incidents_router
 from app.api.v1.postmortems import router as postmortems_router
 from app.api.v1.issues import router as issues_router
+from app.api.v1.learning import router as learning_router
 from app.api.v1.mcp_access import router as mcp_access_router
 from app.api.v1.media import router as media_router
 from app.api.v1.insights import router as insights_router
@@ -91,6 +92,7 @@ app.include_router(evals_router, prefix="/api/v1")
 app.include_router(incidents_router, prefix="/api/v1")
 app.include_router(postmortems_router, prefix="/api/v1")
 app.include_router(issues_router, prefix="/api/v1")
+app.include_router(learning_router, prefix="/api/v1")
 app.include_router(overview_router, prefix="/api/v1")
 app.include_router(connectors_router, prefix="/api/v1")
 app.include_router(system_router, prefix="/api/v1")

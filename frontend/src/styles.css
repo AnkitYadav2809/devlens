@@ -4485,3 +4485,33 @@ button.recording {
   padding-top: 0.6rem;
   border-top: 1px solid var(--border);
 }
+
+/* ---------- Learning (Overview) ---------- */
+
+.learning-alert {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-soft), var(--shadow-sm);
+}
+
+.learning-example {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.learning-card {
+  align-content: start;
+}
+
+.learning-item {
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.learning-item + .learning-item {
+  margin-top: 0.5rem;
+}

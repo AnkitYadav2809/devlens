@@ -168,6 +168,25 @@ A fix PR that deploys offers *Write postmortem* too. Each analysis and each fix 
 postmortem; afterwards the button opens it. Edit it and **publish** it: published postmortems
 are what **Seen before**, Debug and Chat find the next time something similar happens.
 
+## Getting smarter with use
+
+Without extra model calls, DevLens learns from how the project is used, shown on **Overview**:
+
+- **Recurring problems**: debug questions from the last 60 days are embedded once and grouped
+  when they're the same problem asked again (cosine ≥ 0.8; measured on real questions: the same
+  problem reworded scored 0.85, different problems at most 0.74). Each shows how often, and
+  either the published postmortem that covers it or **Write postmortem** from its best analysis.
+- **Answers people confirm become test questions**: rating a debug report helpful, or writing a
+  postmortem from it, saves its question with the source its top cause quoted as the expected
+  document, so the search-quality check grows from real use (marked *from a confirmed answer*).
+- **Regressions**: when a fix PR deploys, DevLens keeps its error's signature (the distinctive
+  error lines and clauses, with timestamps, hashes and numbers ignored). Every 10 minutes it checks
+  CI failure logs synced since the deploy; a match flags the fix (*PR #7 · error back*) and shows
+  under **Possible regressions** with the failing run.
+- **What to add next**: unanswered debug questions are read for what they mention (files that
+  aren't indexed, CI without GitHub, Jira keys without Jira, discussions without Slack, errors
+  without logs) and turned into suggestions with how many questions each would help.
+
 ## Fixes as pull requests
 
 **Propose fix (PR)** on a Chat answer or a verified Debug report (members) drafts the smallest code

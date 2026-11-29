@@ -169,6 +169,9 @@ class DebugRun(Base):
     mode: Mapped[str] = mapped_column(String(16), default="quick", server_default="quick")
     # The agent's tool calls, for showing how it got there: [{tool, input, summary}].
     steps: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    # The question's embedding, filled in lazily to spot recurring problems (app/learning).
+    question_embedding: Mapped[list[float] | None] = mapped_column(Vector(settings.EMBEDDING_DIM), nullable=True,
+                                                                   deferred=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -315,6 +318,10 @@ class EvalQuestion(Base):
     question: Mapped[str] = mapped_column(Text)  # sanitized
     expected_keywords: Mapped[list] = mapped_column(JSONB, default=list)
     expected_document_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    # manual | auto:rated (a debug answer rated helpful) | auto:postmortem (one written from it)
+    origin: Mapped[str] = mapped_column(String(32), default="manual", server_default="manual")
+    # The debug run an automatic question came from (one question per run).
+    source_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_by: Mapped[str] = mapped_column(String(36))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

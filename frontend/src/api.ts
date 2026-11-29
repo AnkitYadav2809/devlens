@@ -360,6 +360,8 @@ export interface EvalQuestion {
   expected_keywords: string[];
   expected_document_id: string | null;
   created_at: string;
+  /** manual, or auto:rated / auto:postmortem (saved from a confirmed debug answer). */
+  origin?: string;
 }
 
 export interface EvalRun {
@@ -791,6 +793,8 @@ export interface FixRequest {
     deploy_runs?: FixRun[];
     failures?: FixFailure[];
     merged_by?: string;
+    /** The fixed error showed up again in a CI log after the deploy. */
+    regression?: { document_id: string; title: string; url: string | null; signature: string; seen_at: string };
   } | null;
 }
 
@@ -809,6 +813,30 @@ export interface ActionRequest {
   };
   result: Record<string, string> | null;
   expires_at: string | null;
+}
+
+export interface Learning {
+  recurring: {
+    times: number;
+    latest_at: string;
+    first_at: string;
+    examples: string[];
+    run_ids: string[];
+    unanswered: number;
+    best_run_id: string | null;
+    postmortem: { id: string; title: string } | null;
+  }[];
+  regressions: {
+    action_id: string;
+    title: string | null;
+    pr_number: number | null;
+    pr_url: string | null;
+    document_id: string;
+    url: string | null;
+    signature: string;
+    seen_at: string;
+  }[];
+  gap_suggestions: { key: string; title: string; why: string; action: "connectors" | "import"; questions: number; examples: string[] }[];
 }
 
 export interface PostmortemLink { id: string; title: string; status: string }
@@ -1075,6 +1103,8 @@ export const api = {
   postmortemLinks: (projectId: string) =>
     request<{ debug_runs: Record<string, PostmortemLink>; fixes: Record<string, PostmortemLink> }>(
       "GET", `/projects/${projectId}/postmortem-links`),
+  /** Recurring problems, regressed fixes and what to add next (no model calls). */
+  learning: (projectId: string) => request<Learning>("GET", `/projects/${projectId}/learning`),
   /** The project's fix pull requests, newest first. */
   fixes: (projectId: string) => request<FixRequest[]>("GET", `/projects/${projectId}/actions?kind=open_pr`),
   fixStatus: (projectId: string, actionId: string) => request<FixRequest>("GET", `/projects/${projectId}/actions/${actionId}`),

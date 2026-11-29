@@ -35,6 +35,7 @@ from app.db.models import ActionRequest, AuditEvent, ChatMessage, Connector, Deb
 from app.db.session import SessionLocal
 from app.fixes import edits, github_ops
 from app.fixes.edits import EditRejected, FileState
+from app.learning import regressions
 from app.privacy.project import project_name_hashes
 from app.privacy.service import sanitize
 
@@ -422,6 +423,8 @@ async def watch() -> None:
             continue
         if new is None:
             continue
+        if new["stage"] == "deployed":
+            new = {**new, **await regressions.remember(req)}
         await _set(req.id, result=new)
         if new["stage"] in ("checks_failed", "deploy_failed", "deployed", "merged"):
             async with SessionLocal() as session:

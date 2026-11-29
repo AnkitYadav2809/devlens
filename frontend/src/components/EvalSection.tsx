@@ -238,6 +238,11 @@ export default function EvalSection({ projects }: { projects: InsightProject[] }
                     Must cite a source
                     {q.expected_keywords.length > 0 && ` · mention ${q.expected_keywords.map((k) => `“${k}”`).join(", ")}`}
                     {q.expected_document_id && ` · cite ${docTitle(q.expected_document_id) ?? "a specific document"}`}
+                    {q.origin && q.origin !== "manual" && (
+                      <span className="badge" title="Saved automatically from a debug answer that was rated helpful or written up as a postmortem">
+                        {" "}from a confirmed answer
+                      </span>
+                    )}
                   </span>
                 </div>
                 {canEdit && (

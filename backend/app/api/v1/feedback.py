@@ -9,6 +9,7 @@ from sqlalchemy.dialects.postgresql import insert
 from app.auth.dependencies import CurrentUser, get_current_user
 from app.db.models import AnswerFeedback, ChatMessage, Conversation, DebugRun
 from app.db.session import SessionLocal
+from app.learning import autotests
 from app.privacy.project import sanitize_project_text
 from app.projects.service import require_project_access
 
@@ -84,6 +85,9 @@ async def rate_answer(
                 .on_conflict_do_update(index_elements=["user_id", "target_type", "target_id"], set_=values)
             )
         await session.commit()
+    if body.rating == 1 and body.target_type == "debug_run":
+        # Confirmed helpful: its question becomes a test question for the search check.
+        await autotests.from_debug_run(project_id=project_id, run_id=body.target_id, user_id=user.id, origin="auto:rated")
     return FeedbackResponse(rating=body.rating, reason=body.reason)
 
 

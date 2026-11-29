@@ -29,6 +29,8 @@ class QuestionOut(BaseModel):
     question: str
     expected_keywords: list[str]
     expected_document_id: str | None
+    # manual, or auto:rated / auto:postmortem (saved from a confirmed debug answer)
+    origin: str = "manual"
     created_at: datetime
 
 

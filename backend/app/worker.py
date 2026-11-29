@@ -20,6 +20,7 @@ from app.debugging import runner
 from app.db.session import engine
 from app.digests import service as digests
 from app.fixes import service as fixes
+from app.learning import regressions
 from app.evals import service as evals
 from app.incidents import service as incidents
 from app.postmortems import service as postmortems
@@ -99,6 +100,10 @@ async def fix_watch(ctx: dict) -> None:
     await fixes.watch()
 
 
+async def regression_check(ctx: dict) -> None:
+    await regressions.check()
+
+
 async def retention(ctx: dict) -> None:
     await run_retention(ctx["checkpointer"])
 
@@ -128,6 +133,8 @@ class WorkerSettings:
         cron(sync_due_connectors, minute=set(range(0, 60, 15))),
         # Fix pull requests: checks, merge, deploy.
         cron(fix_watch, minute=set(range(60)), run_at_startup=True, timeout=300),
+        # Deployed fixes whose error shows up again in CI.
+        cron(regression_check, minute=set(range(5, 60, 10)), timeout=300),
     ]
     on_startup = startup
     on_shutdown = shutdown

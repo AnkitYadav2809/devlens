@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { DeploymentsCard } from "./CiStatus";
 import { api, atLeast, type Digest, type Overview, type Role } from "../api";
 import { ChartCard, Kpi, Legend, StackedBarChart, fmtCompact, fmtDay, fmtInt, fmtMoney, fmtPct } from "./charts";
+import LearningCards from "./LearningCards";
 import Redacted from "./Redacted";
 import { Alert, EmptyState } from "./ui";
 
@@ -295,6 +296,8 @@ export default function OverviewPanel({ projectId, role }: { projectId: string; 
             )}
           </div>
         </section>
+
+        <LearningCards projectId={projectId} role={role} />
 
         <section className="card stack">
           <div className="card-header">
