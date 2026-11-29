@@ -190,6 +190,9 @@ async def sync(config: dict, secret: dict, cursor: dict) -> SyncResult:
         items += await _commits(gh, repo)
         # Workflow runs and deploys, when the token can read them.
         items += await ci.ci_items(gh, repo)
+        # The log around the error of each recently failed job, read once.
+        logs, new_cursor["ci_logs"] = await ci.failure_log_items(gh, repo, cursor.get("ci_logs") or [])
+        items += logs
         if config.get("index_code", True):
             head = (await gh.json(f"/repos/{repo}/commits/{branch}"))["sha"]
             # Unchanged since the last sync: nothing to read.

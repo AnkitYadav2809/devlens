@@ -145,3 +145,11 @@ def test_name_hash_key_is_independent_of_jwt_secret_and_old_hashes_still_match(m
     monkeypatch.setattr(service.settings, "JWT_SECRET", "jwt-two-" + "z" * 32)
     redacted = service.sanitize(text, detect_pii=False, known_name_hashes=legacy | current).text
     assert redacted == "priya said <PERSON> pushed the fix"
+
+
+def test_emails_are_redacted_even_without_the_name_model():
+    from app.privacy.service import sanitize
+
+    text = '# Maintainer: priya.raman@acme.io\nSUPPORT = "help+billing@acme.co.uk"'
+    out = sanitize(text, detect_names=False).text
+    assert "acme" not in out and out.count("<EMAIL_ADDRESS>") == 2

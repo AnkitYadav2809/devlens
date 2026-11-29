@@ -29,6 +29,9 @@ class Item:
     # People named in the item (chat speakers, issue assignees): redacted by name and remembered
     # as hashes, like the participants of an imported chat.
     names: list[str] = field(default_factory=list)
+    # False for machine output (CI logs): redact secrets, emails, phones and the item's known
+    # names, but skip the name-guessing model, which mistakes identifiers (PoolTimeout) for people.
+    guess_names: bool = True
 
 
 @dataclass

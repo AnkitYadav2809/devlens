@@ -53,6 +53,9 @@ ENTROPY_CANDIDATE = re.compile(r"(?<![\w/.+-])[A-Za-z0-9+/_-]{%d,}={0,2}(?![\w/.
 # Deterministic PII detectors, run alongside Presidio. Its phone recognizer only knows a few
 # regions and misses formats like "+91 98765 43210".
 PII_PATTERNS: list[SecretPattern] = [
+    # Emails, also where the name-guessing model is off (code, CI logs): it used to be the only
+    # email detector, so emails in code went unredacted.
+    SecretPattern("EMAIL_ADDRESS", re.compile(r"(?<![\w.%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b")),
     SecretPattern("PHONE_NUMBER", re.compile(r"(?<![\w+])\+\d{1,3}[\s-]?\(?\d{2,5}\)?(?:[\s-]?\d{2,5}){1,3}\b")),
     # Indian mobile numbers written without the country code.
     SecretPattern("PHONE_NUMBER", re.compile(r"(?<![\w+])[6-9]\d{4}[\s-]?\d{5}\b")),

@@ -59,8 +59,9 @@ def prepare(item: Item, known_hashes: set[str]) -> tuple[str, str, list[str]]:
         # Paths aren't personal data, and NER on code mostly flags identifiers.
         clean = sanitize(text, detect_names=False).text
         return item.title, clean, code.chunk_code(item.title, clean)
-    title = sanitize(item.title, known_names=item.names, known_name_hashes=known_hashes).text[:300]
-    clean = sanitize(text, known_names=item.names, known_name_hashes=known_hashes).text
+    title = sanitize(item.title, known_names=item.names, known_name_hashes=known_hashes,
+                     detect_names=item.guess_names).text[:300]
+    clean = sanitize(text, known_names=item.names, known_name_hashes=known_hashes, detect_names=item.guess_names).text
     chunks = chunk_text(clean)
     # Later chunks of a long issue or chat say what they belong to, which helps search.
     return title, clean, [c if i == 0 else f"{title} (continued)\n{c}" for i, c in enumerate(chunks)]

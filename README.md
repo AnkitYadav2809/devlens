@@ -169,6 +169,15 @@ Deployments permission, that part says which permission to add; nothing else bre
 Syncs also store one `ci` knowledge document per day of runs and deploys (last 30 days), so
 Debug and Chat can connect "errors since 14:00" with "the 14:02 production deploy of abc1234".
 
+**Failure logs**: for each recently failed workflow run (up to 10), syncs also read the failed
+jobs' logs and keep the part that explains the failure: the failed step's output, from its
+command to GitHub's `##[error]` lines (up to 150 lines). Each becomes a `ci` knowledge document
+with the workflow file (e.g. `.github/workflows/ci.yml`), job, failed step, branch, commit and
+author, linked to the job on GitHub. So "why is CI failing?" cites the actual error, and the
+stack-trace lookup finds the code it points at. Each failed job attempt is downloaded once.
+Logs are redacted like code (secrets, emails, phone numbers and the run's author), without the
+name-guessing model that mistakes identifiers for people. Same permission: Actions read.
+
 ## Postmortems and "Find a fix"
 
 A postmortem records what broke, its impact, the root cause, the fix, lessons and action items,

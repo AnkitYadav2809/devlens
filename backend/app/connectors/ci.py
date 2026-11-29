@@ -3,11 +3,16 @@
 Read-only, and optional: it needs the GitHub App (or token) to have Actions and Deployments read
 access. Without it, that part is reported as missing and nothing else is affected.
 
-Two uses:
+Three uses:
 - `status` for the live CI/CD view (latest workflow runs, the current deployment per environment);
 - `ci_items` for the sync: one knowledge document per day of runs and deploys, so Debug can
-  connect "errors since 14:00" with "the 14:02 production deploy of abc1234".
+  connect "errors since 14:00" with "the 14:02 production deploy of abc1234";
+- `failure_log_items` for the sync: for each recently failed run, the failed jobs' log around the
+  error (the failed step's output, ending at GitHub's "##[error]" lines), with the workflow file,
+  commit, branch and failed step, so "why is CI failing?" can cite the actual error. Each failed
+  job attempt is read once (the cursor remembers it); the same Actions read access covers it.
 """
+import re
 from datetime import datetime, timedelta, timezone
 
 from app.connectors.base import ConnectorError, Http, Item
@@ -20,6 +25,15 @@ SYNC_DAYS = 30
 MAX_SYNC_RUNS = 500
 # Each deployment's state is a request of its own.
 MAX_SYNC_DEPLOYMENTS = 50
+
+# Failure logs: how many recently failed runs, jobs per run, and how much of each log to keep.
+MAX_FAILED_RUNS = 10
+MAX_FAILED_JOBS_PER_RUN = 3
+LOG_TAIL_LINES = 150
+LOG_TAIL_CHARS = 12_000
+MAX_LOG_BYTES = 20_000_000
+# Job attempts already read, remembered in the connector's cursor (newest last).
+REMEMBERED_LOGS = 300
 
 NEEDS = {
     "runs": "Actions: Read-only",
@@ -203,3 +217,117 @@ async def ci_items(gh: Http, repo: str) -> list[Item]:
         )
         for day, lines in days.items()
     ]
+
+
+# --- Failure logs ---------------------------------------------------------------------------
+
+_TIMESTAMP = re.compile(r"^\ufeff?\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z ?")
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+FAILED = ("failure", "timed_out")
+
+
+def clean_log(raw: str) -> list[str]:
+    """GitHub's job log as plain lines: no timestamps, colours or group-end markers."""
+    lines = []
+    for line in raw.splitlines():
+        line = _ANSI.sub("", _TIMESTAMP.sub("", line)).rstrip()
+        if line.startswith("##[endgroup]"):
+            continue
+        lines.append(line)
+    return lines
+
+
+def failure_tail(lines: list[str], *, max_lines: int = LOG_TAIL_LINES, max_chars: int = LOG_TAIL_CHARS) -> str:
+    """The part of the log that explains the failure.
+
+    A failed step ends with "##[error]..." lines (e.g. "Process completed with exit code 2"). Keep
+    that step's output from its "##[group]Run <command>" line when it fits, else the last
+    max_lines before the final error. Markers are rewritten for reading: "$ <command>", "ERROR: ".
+    """
+    errors = [i for i, line in enumerate(lines) if "##[error]" in line]
+    end = errors[-1] + 1 if errors else len(lines)
+    starts = [i for i, line in enumerate(lines[:end]) if line.startswith("##[group]Run ")]
+    start = starts[-1] if starts and end - starts[-1] <= max_lines else max(0, end - max_lines)
+    out = []
+    for line in lines[start:end]:
+        if line.startswith("##[group]Run "):
+            line = "$ " + line[len("##[group]Run "):]
+        elif line.startswith("##[group]"):
+            line = line[len("##[group]"):]
+        out.append(line.replace("##[error]", "ERROR: ").replace("##[warning]", "WARNING: "))
+    text = "\n".join(out).strip()
+    if len(text) > max_chars:
+        text = "…\n" + text[-max_chars:].split("\n", 1)[-1]
+    return text
+
+
+def _failed_step(job: dict) -> str | None:
+    return next((s.get("name") for s in job.get("steps") or [] if s.get("conclusion") in FAILED), None)
+
+
+def failure_item(repo: str, run: dict, job: dict, log_text: str) -> Item:
+    r = _run(run)
+    step = _failed_step(job)
+    workflow_file = run.get("path") or "the workflow file"
+    header = [
+        f"CI failure in {repo}: workflow \"{r['workflow']}\" ({workflow_file}), job \"{job.get('name')}\""
+        + (f", failed step \"{step}\"" if step else ""),
+        f"Run {r['id']} (attempt {r['attempt']}) triggered by {r['event']} on branch {r['branch']} at commit "
+        f"{run.get('head_sha') or r['sha']} by {r['actor'] or 'unknown'}, started {r['started_at']} UTC",
+        f"Commit: {r['title']}" if r["title"] else "",
+        "",
+        "Log around the error:",
+        failure_tail(clean_log(log_text)) or "(the log was empty)",
+    ]
+    return Item(
+        external_id=f"ci-log:{r['id']}:{r['attempt']}:{job['id']}",
+        title=f"CI failure: {r['workflow']} / {job.get('name')} @ {r['sha']}"[:300],
+        source_type="ci",
+        text="\n".join(line for line in header if line is not None),
+        url=job.get("html_url") or r["url"],
+        names=[r["actor"]] if r["actor"] else [],
+        guess_names=False,
+    )
+
+
+async def failure_log_items(gh: Http, repo: str, seen: list[str]) -> tuple[list[Item], list[str]]:
+    """Logs of recently failed jobs not read before, and the updated list of what's been read.
+
+    Missing Actions access, or logs GitHub no longer keeps (410), just mean fewer items.
+    """
+    since = (datetime.now(timezone.utc) - timedelta(days=SYNC_DAYS)).date().isoformat()
+    known, items, read = set(seen), [], list(seen)
+    try:
+        runs = []
+        for conclusion in FAILED:
+            data = await gh.json(f"/repos/{repo}/actions/runs", params={
+                "status": conclusion, "per_page": MAX_FAILED_RUNS, "created": f">={since}",
+            })
+            runs += data.get("workflow_runs", [])
+        runs.sort(key=lambda r: r.get("run_started_at") or r.get("created_at") or "", reverse=True)
+        for run in runs[:MAX_FAILED_RUNS]:
+            attempt = run.get("run_attempt") or 1
+            jobs = (await gh.json(f"/repos/{repo}/actions/runs/{run['id']}/attempts/{attempt}/jobs",
+                                  params={"per_page": 100})).get("jobs", [])
+            for job in [j for j in jobs if j.get("conclusion") in FAILED][:MAX_FAILED_JOBS_PER_RUN]:
+                key = f"{run['id']}:{attempt}:{job['id']}"
+                if key in known:
+                    continue
+                try:
+                    response = await gh.get(f"/repos/{repo}/actions/jobs/{job['id']}/logs")
+                except ConnectorError as exc:
+                    if exc.status in (404, 410):
+                        known.add(key)
+                        read.append(key)  # gone for good: don't ask again
+                        continue
+                    raise
+                if len(response.content) > MAX_LOG_BYTES:
+                    log_text = response.content[-MAX_LOG_BYTES:].decode("utf-8", "replace")
+                else:
+                    log_text = response.text
+                items.append(failure_item(repo, run, job, log_text))
+                known.add(key)
+                read.append(key)
+    except ConnectorError:
+        pass  # no Actions access: the rest of the sync goes on
+    return items, read[-REMEMBERED_LOGS:]
