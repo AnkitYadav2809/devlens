@@ -3977,3 +3977,51 @@ textarea.issue-body {
   white-space: pre-wrap;
   word-break: break-all;
 }
+
+/* ---------- Screenshot review ---------- */
+
+.screenshot-review h2 {
+  font-size: 0.95rem;
+}
+
+.screenshot-body {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+}
+
+.screenshot-thumb {
+  flex: 0 0 auto;
+  display: block;
+  max-width: 240px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--surface-2);
+}
+
+.screenshot-thumb img {
+  display: block;
+  max-width: 100%;
+  max-height: 220px;
+  object-fit: contain;
+}
+
+.screenshot-review textarea {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.8rem;
+}
+
+.composer-wrap .screenshot-review {
+  margin-bottom: 0.75rem;
+  text-align: left;
+}
+
+@media (max-width: 640px) {
+  .screenshot-body {
+    flex-direction: column;
+  }
+  .screenshot-thumb {
+    max-width: 100%;
+  }
+}

@@ -22,6 +22,7 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type R
 import { useNavigate, useParams } from "react-router-dom";
 
 import { api, atLeast, type ChatEvent, type ChatMessage, type ChatStep, type Citation, type IssueLink, type Role } from "../api";
+import { useScreenshotAttach } from "./ScreenshotAttach";
 import { IssueButton } from "./Issues";
 import { useAuth } from "../auth";
 import FeedbackButtons from "./FeedbackButtons";
@@ -388,6 +389,10 @@ export default function ChatPanel({
   const [conversations, setConversations] = useState<{ id: string; title: string }[]>([]);
   const [messages, setMessages] = useState<UiMessage[]>([]);
   const [input, setInput] = useState("");
+  const screenshot = useScreenshotAttach(projectId, (text) => {
+    setInput((q) => (q.trim() ? `${q.trimEnd()}\n\n${text}` : text));
+    textarea.current?.focus();
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [listOpen, setListOpen] = useState(false);
@@ -650,6 +655,7 @@ export default function ChatPanel({
               <Alert kind="error">{error}</Alert>
             </div>
           )}
+          {screenshot.review}
           <form className="composer" onSubmit={submit}>
             <textarea
               ref={textarea}
@@ -664,7 +670,11 @@ export default function ChatPanel({
                 e.target.style.height = `${Math.min(e.target.scrollHeight, 200)}px`;
               }}
               onKeyDown={onKeyDown}
+              onPaste={screenshot.onPaste}
+              onDrop={screenshot.onDrop}
+              onDragOver={screenshot.onDragOver}
             />
+            {screenshot.button}
             {busy ? (
               <button type="button" className="secondary" onClick={() => abort.current?.abort()} aria-label="Stop">
                 <Square size={16} />

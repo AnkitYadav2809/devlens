@@ -729,6 +729,8 @@ export interface CodeFolders {
 
 export interface SystemStatus {
   worker: boolean;
+  /** Screenshots can be read only when the server's OCR engine is installed. */
+  ocr?: boolean;
   model: {
     name: string;
     remote: boolean;
@@ -737,6 +739,26 @@ export interface SystemStatus {
     context_length: number | null;
     parameters: string | null;
   };
+}
+
+/** A screenshot read by OCR and redacted. Nothing about it is stored on the server. */
+export interface ScreenshotText {
+  text: string;
+  findings: Record<string, number>;
+  /** A short version for a question: the stack trace in brief, or the end of the text. */
+  context: string;
+  trace: {
+    language: string;
+    exception: string | null;
+    message: string | null;
+    frames: { path: string; line: number | null; function: string | null; app: boolean }[];
+  } | null;
+  /** The image with redacted and unreadable text painted over, as a data URL. */
+  masked_image: string;
+  width: number;
+  height: number;
+  lines: number;
+  unreadable: number;
 }
 
 // EventSource can't POST or send an Authorization header, so read the SSE stream by hand.
@@ -927,6 +949,12 @@ export const api = {
     request<{ document_id: string; chunk_count: number }>("POST", `/projects/${projectId}/imports/${importId}/confirm`),
   discardImport: (projectId: string, importId: string) =>
     request<void>("DELETE", `/projects/${projectId}/imports/${importId}`),
+
+  readScreenshot: (projectId: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<ScreenshotText>("POST", `/projects/${projectId}/media/ocr`, form);
+  },
 
   debugStream: (projectId: string, question: string, signal?: AbortSignal, mode: DebugMode = "quick") =>
     streamEvents<DebugEvent>(`/projects/${projectId}/debug/stream`, { question, mode }, signal),

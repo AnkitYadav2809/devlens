@@ -17,6 +17,7 @@ from app.api.v1.incidents import router as incidents_router
 from app.api.v1.postmortems import router as postmortems_router
 from app.api.v1.issues import router as issues_router
 from app.api.v1.mcp_access import router as mcp_access_router
+from app.api.v1.media import router as media_router
 from app.api.v1.insights import router as insights_router
 from app.api.v1.overview import router as overview_router
 from app.api.v1.invites import router as invites_router
@@ -64,6 +65,7 @@ app.include_router(connectors_router, prefix="/api/v1")
 app.include_router(system_router, prefix="/api/v1")
 app.include_router(oauth_router, prefix="/api/v1")
 app.include_router(mcp_access_router, prefix="/api/v1")
+app.include_router(media_router, prefix="/api/v1")
 # MCP for AI tools (Claude Code, Cursor...): personal-token auth, read-only, redacted.
 for _path in ("/mcp", "/mcp/"):
     app.router.routes.append(Route(_path, endpoint=mcp_endpoint, methods=["GET", "POST", "DELETE"]))

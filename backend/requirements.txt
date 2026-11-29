@@ -23,6 +23,9 @@ pypdf
 python-docx
 openpyxl
 python-pptx
+pillow
+# OCR for screenshots: PaddleOCR models on ONNX Runtime, bundled, CPU-only.
+rapidocr_onnxruntime
 langgraph
 langgraph-checkpoint-postgres
 presidio-analyzer

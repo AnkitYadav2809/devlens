@@ -6,6 +6,7 @@ from sqlalchemy import or_, select
 from app.ai.llm import embeddings
 from app.core.config import settings
 from app.db.models import Chunk, Document
+from app.debugging import stacktrace
 from app.db.session import SessionLocal
 
 
@@ -24,6 +25,13 @@ _IDENTIFIER = re.compile(
     r"|\b([\w.-]+/[\w./-]+|[\w-]+\.(?:py|js|ts|tsx|jsx|go|java|rb|php|rs|cs|kt|sql|ya?ml|json|toml))\b"  # paths
     r"|\b([a-z]+_[a-z0-9_]+|[a-z]+[A-Z]\w+|[A-Z][a-z]+[A-Z]\w+|[A-Z][A-Z0-9]{1,9}-\d+)\b"  # snake_case, camelCase, JIRA-12
 )
+
+
+# Stack-trace frames in the question are looked up by file and line: the chunk that holds the
+# failing line is better evidence than anything similarity can find.
+FRAME_MATCH_LIMIT = 3
+FRAME_CANDIDATES = 200
+_CODE_HEADER = re.compile(r"^File: (?P<path>.+?) \(lines (?P<a>\d+)-(?P<b>\d+)\)")
 
 
 class Evidence(TypedDict):
@@ -46,6 +54,53 @@ def _evidence(chunk: Chunk, title: str, source_type: str) -> Evidence:
                     title=title, source_type=source_type)
 
 
+def _suffix_match(a: str, b: str) -> int:
+    """How many trailing path components two paths share ("x/app/db.py" and "app/db.py": 2)."""
+    pa, pb = a.lower().strip("/").split("/"), b.lower().strip("/").split("/")
+    n = 0
+    while n < min(len(pa), len(pb)) and pa[-1 - n] == pb[-1 - n]:
+        n += 1
+    return n
+
+
+def best_frame_chunk(frame: stacktrace.Frame, candidates: list[tuple[str, str]]) -> str | None:
+    """Of (chunk_id, content) code chunks, the one holding the frame's line in the best-matching file.
+
+    A trace shows the path on the machine that ran the code (/srv/app/services/pay.py); the
+    index has the path in the repository (app/services/pay.py). The longest shared tail wins.
+    """
+    best, best_score = None, 0
+    for chunk_id, content in candidates:
+        m = _CODE_HEADER.match(content)
+        if not m or not int(m["a"]) <= (frame.line or 0) <= int(m["b"]):
+            continue
+        score = _suffix_match(frame.path, m["path"])
+        if score > best_score:
+            best, best_score = chunk_id, score
+    return best
+
+
+async def _frame_chunks(session, scope: list, question: str) -> list:
+    rows = []
+    for frame in stacktrace.frame_targets(question, limit=FRAME_MATCH_LIMIT):
+        name = frame.path.rsplit("/", 1)[-1]
+        if len(name) < 3:
+            continue
+        candidates = (await session.execute(
+            select(Chunk, Document.title, Document.source_type)
+            .join(Document, Document.id == Chunk.document_id)
+            .where(*scope, Chunk.content.ilike(f"File: %{_escape_like(name)} (lines %", escape="\\"))
+            .limit(FRAME_CANDIDATES)
+        )).all()
+        chosen = best_frame_chunk(frame, [(c.id, c.content) for c, _, _ in candidates])
+        rows += [r for r in candidates if r[0].id == chosen]
+    return rows
+
+
+def _escape_like(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 async def retrieve_project_evidence(
     *, project_id: str, question: str, limit: int = 8, source_types: list[str] | None = None
 ) -> list[Evidence]:
@@ -60,6 +115,7 @@ async def retrieve_project_evidence(
     if source_types:
         scope.append(Document.source_type.in_(source_types))
     async with SessionLocal() as session:
+        framed = await _frame_chunks(session, scope, question)
         exact = []
         if names:
             exact = (await session.execute(
@@ -77,11 +133,11 @@ async def retrieve_project_evidence(
             .limit(limit)
         )).all()
     seen, found = set(), []
-    for chunk, title, source_type in [*exact, *nearest]:
+    for chunk, title, source_type in [*framed, *exact, *nearest]:
         if chunk.id not in seen:
             seen.add(chunk.id)
             found.append(_evidence(chunk, title, source_type))
-    return found[:limit + len(exact)]
+    return found[:limit + len(exact) + len(framed)]
 
 
 def fit_to_context(prompt_text: str, evidence: list[Evidence]) -> list[Evidence]:

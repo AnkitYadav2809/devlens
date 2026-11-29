@@ -17,6 +17,7 @@ import AgentSteps, { type LiveStep } from "./AgentSteps";
 import { MatchList } from "./PostmortemsPanel";
 import Redacted from "./Redacted";
 import Report from "./Report";
+import { useScreenshotAttach } from "./ScreenshotAttach";
 import { Alert } from "./ui";
 
 const LONG_QUESTION_CHARS = 1500;
@@ -145,6 +146,11 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
   // Past postmortems like this bug: back in about a second, long before the analysis.
   const [seenBefore, setSeenBefore] = useState<PostmortemMatch[] | null>(null);
   const abort = useRef<AbortController | null>(null);
+  const screenshot = useScreenshotAttach(
+    projectId,
+    (text) => setQuestion((q) => (q.trim() ? `${q.trimEnd()}\n\n${text}` : text)),
+    busy,
+  );
 
   useEffect(() => {
     api.listDocuments(projectId).then(setDocuments, () => setDocuments([]));
@@ -228,11 +234,15 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
             rows={5}
             required
             maxLength={10000}
-            placeholder="e.g. Checkout returns 500 errors since this afternoon's deploy. What's the likely cause?"
+            placeholder="e.g. Checkout returns 500 errors since this afternoon's deploy. What's the likely cause? You can paste a screenshot of the error too."
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
+            onPaste={screenshot.onPaste}
+            onDrop={screenshot.onDrop}
+            onDragOver={screenshot.onDragOver}
           />
         </label>
+        {screenshot.review}
         {question.length > LONG_QUESTION_CHARS && (
           <Alert kind="notice">
             Long questions crowd out evidence and are slow on local models. Keep the question short and import logs or
@@ -265,10 +275,13 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
         </div>
         <div className="row spread">
           <p className="hint">Secrets and personal data are redacted before your question reaches the model.</p>
-          <button type="submit" disabled={busy || !question.trim()}>
-            {busy ? <Loader2 size={16} className="spin" /> : mode === "investigate" ? <Bot size={16} /> : <Search size={16} />}
-            {busy ? (runMode === "investigate" ? "Investigating…" : "Analyzing…") : mode === "investigate" ? "Investigate" : "Analyze"}
-          </button>
+          <div className="row" style={{ gap: "0.5rem" }}>
+            {screenshot.button}
+            <button type="submit" disabled={busy || !question.trim()}>
+              {busy ? <Loader2 size={16} className="spin" /> : mode === "investigate" ? <Bot size={16} /> : <Search size={16} />}
+              {busy ? (runMode === "investigate" ? "Investigating…" : "Analyzing…") : mode === "investigate" ? "Investigate" : "Analyze"}
+            </button>
+          </div>
         </div>
       </form>
       {seenBefore && seenBefore.length > 0 && (

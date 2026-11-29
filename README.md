@@ -167,6 +167,30 @@ thresholds came from a small calibration set (`STRONG_SIMILARITY`, `POSSIBLE_SIM
 `app/postmortems/service.py`). Editing a published postmortem re-indexes it; unpublishing
 removes it from search.
 
+## Screenshots
+
+Paste, drop or attach a screenshot (PNG, JPEG or WebP, up to `IMAGE_MAX_BYTES`, 10 MB) in
+**Debug** or **Chat**. DevLens reads its text with a local OCR model, redacts it with the
+Privacy Gateway, and shows you what it read before anything is used: the screenshot with every
+redacted span and every unreadable line painted black, the redaction counts, and a short
+version to add to your question (a stack trace in brief, or the end of the text). You edit it,
+press **Add to question**, and the question is redacted again when you send it, like anything
+typed. Nothing about the image is stored; an audit event records only the counts.
+
+- **Stack traces** (Python, JavaScript/TypeScript, Java/Kotlin, Go) are recognized in screenshots
+  and in typed or pasted questions alike. Each frame in the project's own code is looked up by
+  file and line, so the code chunk holding the failing line becomes evidence even when vector
+  search would miss it.
+- **The image is redacted through its text**: each redacted span is located in the OCR boxes and
+  painted over with padding; rotated text is covered whole; text read with confidence below
+  `OCR_MIN_SCORE` is left out and painted over, since it couldn't be checked.
+- **Isolation**: images are decoded and read in a separate process limited by
+  `OCR_TIMEOUT_SECONDS`, `OCR_MEMORY_BYTES` and `OCR_THREADS` (the local LLM shares the CPU).
+  Images over 10,000 px a side or 40 megapixels are refused before decoding.
+- **Engine**: RapidOCR (PaddleOCR's models on ONNX Runtime; models ship in the package, CPU only,
+  works offline): `pip install rapidocr_onnxruntime`. Without it the attach button is hidden and
+  the endpoint answers 503.
+
 ## Weekly digests
 
 Every `DIGEST_WEEKDAY` from `DIGEST_HOUR` in `DIGEST_TIMEZONE`, each project gets a digest for

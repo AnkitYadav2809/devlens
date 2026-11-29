@@ -44,6 +44,15 @@ class Settings(BaseSettings):
     # PDF and Office files (uploads and Drive): they're mostly not text, so they may be bigger.
     DOCUMENT_MAX_BYTES: int = Field(default=25_000_000, le=100_000_000)
     IMPORT_PREVIEW_TTL_HOURS: int = 24
+
+    # Screenshots and other images read by OCR (app/media/). The reader runs in a child process
+    # with these limits; ONNX Runtime reserves a lot of address space, hence the memory cap.
+    IMAGE_MAX_BYTES: int = Field(default=10_000_000, le=50_000_000)
+    OCR_TIMEOUT_SECONDS: float = 60
+    OCR_MEMORY_BYTES: int = 3_000_000_000
+    OCR_THREADS: int = Field(default=4, ge=1, le=32)
+    # Lines read with less confidence are left out of the text and painted over in the preview.
+    OCR_MIN_SCORE: float = Field(default=0.5, ge=0, le=1)
     CHECKPOINT_RETENTION_HOURS: int = 24
 
     # Links in emails point here.
