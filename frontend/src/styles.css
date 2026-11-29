@@ -4515,3 +4515,43 @@ button.recording {
 .learning-item + .learning-item {
   margin-top: 0.5rem;
 }
+
+/* ---------- Incidents from answers, fixes and CI runs ---------- */
+
+.incident-chip.open {
+  border-color: var(--danger);
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.incident-chip.resolved {
+  color: var(--accent);
+}
+
+.incident-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.incident-option.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.incident-option > input[type="radio"] {
+  width: auto;
+  flex: none;
+  margin-top: 0.2rem;
+  accent-color: var(--accent);
+  box-shadow: none;
+}
+
+.incident-option > .stack {
+  flex: 1;
+}

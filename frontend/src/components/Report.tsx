@@ -15,6 +15,7 @@ import { atLeast, type DebugResult, type DocumentSummary, type Feedback, type Ro
 import AgentSteps from "./AgentSteps";
 import FeedbackButtons from "./FeedbackButtons";
 import { FixButton } from "./FixPullRequest";
+import { IncidentButton } from "./IncidentButton";
 import { PostmortemButton } from "./PostmortemButton";
 import { IssueButton, useIssueLinks } from "./Issues";
 import Redacted from "./Redacted";
@@ -151,6 +152,10 @@ export default function Report({
               <FixButton projectId={projectId} source={{ kind: "debug_run", id: result.run_id }} />
               <PostmortemButton projectId={projectId} source={{ kind: "debug_run", id: result.run_id }} />
             </>
+          )}
+          {canFile && (
+            <IncidentButton projectId={projectId} kind="debug_run" refId={result.run_id}
+              suggestedTitle={result.report?.summary ?? undefined} />
           )}
         </div>
       )}

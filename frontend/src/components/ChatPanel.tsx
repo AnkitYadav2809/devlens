@@ -26,6 +26,7 @@ import { api, atLeast, type ChatEvent, type ChatMessage, type ChatStep, type Cit
 import { useScreenshotAttach } from "./ScreenshotAttach";
 import { useSpokenAnswers, useVoiceInput } from "./Voice";
 import { FixButton } from "./FixPullRequest";
+import { IncidentButton } from "./IncidentButton";
 import { IssueButton } from "./Issues";
 import { useAuth } from "../auth";
 import FeedbackButtons from "./FeedbackButtons";
@@ -342,6 +343,9 @@ function AssistantMessage({
             )}
             {canFile && message.content && !message.id.startsWith("draft-") && (
               <FixButton projectId={projectId} source={{ kind: "chat_message", id: message.id }} />
+            )}
+            {canFile && message.content && !message.id.startsWith("draft-") && (
+              <IncidentButton projectId={projectId} kind="chat_message" refId={message.id} compact />
             )}
             {canFile && message.content && !message.id.startsWith("draft-") && (
               <IssueButton

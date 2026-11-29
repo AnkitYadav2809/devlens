@@ -250,7 +250,11 @@ function EventForm({
 function IncidentDetail({ projectId, incidentId, role }: { projectId: string; incidentId: string; role: Role }) {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const [incident, setIncident] = useState<(Incident & { events: IncidentEvent[] }) | null>(null);
+  const [incident, setIncident] = useState<(Incident & {
+    events: IncidentEvent[];
+    links?: { kind: string; ref_id: string }[];
+    resolve_hint?: string | null;
+  }) | null>(null);
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
   const [editing, setEditing] = useState<string | null>(null);
   const [regenDocs, setRegenDocs] = useState<string[] | null>(null);
@@ -347,6 +351,32 @@ function IncidentDetail({ projectId, incidentId, role }: { projectId: string; in
           </div>
           <span className={`badge ${incident.status === "resolved" ? "ok" : "warn"}`}>{incident.status}</span>
         </div>
+        {incident.resolve_hint && (
+          <Alert kind="notice">
+            <span className="row spread" style={{ gap: "0.6rem" }}>
+              <span>{incident.resolve_hint}</span>
+              {canEdit && (
+                <button onClick={() => patch({ status: "resolved" })}>
+                  <CheckCircle2 size={15} /> Resolve
+                </button>
+              )}
+            </span>
+          </Alert>
+        )}
+        {incident.links && incident.links.length > 0 && (
+          <p className="hint">
+            Linked to{" "}
+            {incident.links.map((l, i) => (
+              <span key={`${l.kind}:${l.ref_id}`}>
+                {i > 0 && ", "}
+                {l.kind === "debug_run" ? (
+                  <Link to={`../debug?run=${l.ref_id}`}>a debug analysis</Link>
+                ) : l.kind === "chat_message" ? "a Chat answer" : l.kind === "fix" ? "a fix pull request" : `CI run ${l.ref_id}`}
+              </span>
+            ))}
+            . Linked fixes add events here by themselves.
+          </p>
+        )}
         <div className="row">
           {canEdit && (
             <>
@@ -524,6 +554,9 @@ function IncidentDetail({ projectId, incidentId, role }: { projectId: string; in
                           </strong>
                         )}
                         {e.source === "manual" && <span className="badge">added by hand</span>}
+                        {e.source === "system" && (
+                          <span className="badge accent" title="Added by DevLens from a linked debug run, fix or CI run">from DevLens</span>
+                        )}
                         {canEdit && (
                           <span className="timeline-actions">
                             <button className="icon-btn" aria-label="Move up" disabled={i === 0} onClick={() => move(i, -1)}>

@@ -35,6 +35,7 @@ from app.db.models import ActionRequest, AuditEvent, ChatMessage, Connector, Deb
 from app.db.session import SessionLocal
 from app.fixes import edits, github_ops
 from app.fixes.edits import EditRejected, FileState
+from app.incidents import linking as incident_links
 from app.learning import regressions
 from app.privacy.project import project_name_hashes
 from app.privacy.service import sanitize
@@ -331,6 +332,8 @@ async def open_pr(action_id: str) -> None:
         session.add(AuditEvent(project_id=req.project_id, user_id=req.decided_by, action="fix_pr_opened",
                                details={"action_id": action_id, "pr": pr["number"]}))
         await session.commit()
+        opened = await session.get(ActionRequest, action_id)
+    await incident_links.on_fix_stage(opened, "checks")
 
 
 def _summary(runs: list[dict]) -> list[dict]:
@@ -426,6 +429,9 @@ async def watch() -> None:
         if new["stage"] == "deployed":
             new = {**new, **await regressions.remember(req)}
         await _set(req.id, result=new)
+        if new["stage"] != (req.result or {}).get("stage"):
+            req.result = new
+            await incident_links.on_fix_stage(req, new["stage"])
         if new["stage"] in ("checks_failed", "deploy_failed", "deployed", "merged"):
             async with SessionLocal() as session:
                 session.add(AuditEvent(project_id=req.project_id, user_id=req.decided_by, action=f"fix_{new['stage']}",

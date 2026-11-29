@@ -258,7 +258,7 @@ function CiDialog({ projectId, connector, onClose }: { projectId: string; connec
         </p>
       )}
       {data && !status && <Alert kind="notice">This connector isn't connected to GitHub right now.</Alert>}
-      {status && <RepoCi status={status} />}
+      {status && <RepoCi status={status} projectId={projectId} />}
       <div className="dialog-footer">
         <span className="hint">Read-only. Synced runs and deploys also become knowledge, so Debug can cite them.</span>
         <button type="button" className="secondary" onClick={reload} disabled={loading}>

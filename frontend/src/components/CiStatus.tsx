@@ -2,6 +2,7 @@ import { CheckCircle2, Clock, ExternalLink, Loader2, MinusCircle, RefreshCw, Roc
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
+import { IncidentButton } from "./IncidentButton";
 import { api, type CiEnvironment, type CiRun, type CiStatus } from "../api";
 import { LogoPlate } from "./SourceLogo";
 import { Alert } from "./ui";
@@ -112,7 +113,7 @@ function Environments({ envs }: { envs: CiEnvironment[] }) {
   );
 }
 
-function RunRow({ r }: { r: CiRun }) {
+function RunRow({ r, projectId }: { r: CiRun; projectId?: string }) {
   const tone = RUN_TONE[r.state];
   return (
     <li className="run-row">
@@ -129,6 +130,11 @@ function RunRow({ r }: { r: CiRun }) {
           {r.attempt > 1 && <> · attempt {r.attempt}</>}
         </span>
       </span>
+      {projectId && r.state === "failure" && (
+        <IncidentButton projectId={projectId} kind="ci_run" refId={String(r.id)} compact
+          suggestedTitle={`CI failing: ${r.workflow} on ${r.branch ?? "a branch"}`}
+          details={{ workflow: r.workflow, branch: r.branch, sha: r.sha, actor: r.actor, started_at: r.started_at, url: r.url }} />
+      )}
       {r.url && (
         <a href={r.url} target="_blank" rel="noreferrer" className="icon-link" aria-label={`Open ${r.workflow} run on GitHub`}>
           <ExternalLink size={14} />
@@ -139,7 +145,7 @@ function RunRow({ r }: { r: CiRun }) {
 }
 
 /** One repository: environments, then the latest run of each workflow (and, in full, every recent run). */
-export function RepoCi({ status, compact = false }: { status: CiStatus; compact?: boolean }) {
+export function RepoCi({ status, compact = false, projectId }: { status: CiStatus; compact?: boolean; projectId?: string }) {
   const [all, setAll] = useState(false);
   // Latest run per workflow, so a frequent scheduled job doesn't bury the deploy pipeline.
   // Runs come newest first, so keep each workflow's first one (a Map built from them keeps the last).
@@ -163,7 +169,7 @@ export function RepoCi({ status, compact = false }: { status: CiStatus; compact?
           <span className="ci-heading">Workflows</span>
           <ul className="run-list">
             {workflows.map((r) => (
-              <RunRow key={r.id} r={r} />
+              <RunRow key={r.id} r={r} projectId={projectId} />
             ))}
           </ul>
         </div>
@@ -179,7 +185,7 @@ export function RepoCi({ status, compact = false }: { status: CiStatus; compact?
           {all && (
             <ul className="run-list">
               {status.runs.map((r) => (
-                <RunRow key={r.id} r={r} />
+                <RunRow key={r.id} r={r} projectId={projectId} />
               ))}
             </ul>
           )}
@@ -213,7 +219,7 @@ export function DeploymentsCard({ projectId }: { projectId: string }) {
               <LogoPlate kind="github" size="sm" /> <strong>{s.repo}</strong>
             </span>
           )}
-          <RepoCi status={s} compact />
+          <RepoCi status={s} compact projectId={projectId} />
         </div>
       ))}
       <Link to={`/projects/${projectId}/connectors`} className="small">

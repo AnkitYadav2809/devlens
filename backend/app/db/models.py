@@ -401,7 +401,8 @@ class IncidentEvent(Base):
     document_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     chunk_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     excerpt: Mapped[str | None] = mapped_column(Text, nullable=True)
-    source: Mapped[str] = mapped_column(String(16))  # model | manual
+    # model | manual | system (added by DevLens from a linked debug run, fix or CI run; kept on rebuild)
+    source: Mapped[str] = mapped_column(String(16))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -569,4 +570,22 @@ class ActionRequest(Base):
     decided_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class IncidentLink(Base):
+    """What an incident is about: a debug run, a chat answer, a fix pull request or a CI run.
+
+    Linked things keep the incident up to date: a fix moving along (opened, merged, deployed,
+    deploy failed) or its error coming back adds timeline events by itself.
+    """
+
+    __tablename__ = "incident_links"
+    __table_args__ = (UniqueConstraint("incident_id", "kind", "ref_id", name="uq_incident_links"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    incident_id: Mapped[str] = mapped_column(ForeignKey("incidents.id", ondelete="CASCADE"))
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(16))  # debug_run | chat_message | fix | ci_run
+    ref_id: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -168,6 +168,17 @@ A fix PR that deploys offers *Write postmortem* too. Each analysis and each fix 
 postmortem; afterwards the button opens it. Edit it and **publish** it: published postmortems
 are what **Seen before**, Debug and Chat find the next time something similar happens.
 
+## Incidents from answers, fixes and CI runs
+
+**Open incident** on a Debug report, a Chat answer, a failed CI run (CI/CD view) or a fix pull
+request opens one, or adds it to an incident that's already open. The timeline starts from what
+DevLens stored, with no model call: when it was reported, what the analysis found (with its quote),
+which CI workflow failed with the end of its log. It then keeps itself up to date: a linked fix
+(or one proposed from a linked answer) adds events as it's opened, fails its checks, merges,
+deploys or fails to deploy; a successful deploy shows *Resolve* on the incident; the error coming
+back reopens it. These events are marked *from DevLens* and survive rebuilding the timeline.
+The one automatic incident: a deploy that fails right after a fix was merged.
+
 ## Getting smarter with use
 
 Without extra model calls, DevLens learns from how the project is used, shown on **Overview**:

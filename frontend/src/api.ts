@@ -49,8 +49,11 @@ export interface IncidentEvent {
   description: string;
   document_id: string | null;
   excerpt: string | null;
-  source: "model" | "manual";
+  // system: added by DevLens from a linked debug run, fix or CI run (kept when the timeline is rebuilt)
+  source: "model" | "manual" | "system";
 }
+
+export type IncidentSourceKind = "debug_run" | "chat_message" | "fix" | "ci_run";
 
 export interface Incident {
   id: string;
@@ -935,8 +938,17 @@ export const api = {
 
   incidents: (projectId: string, status?: "open" | "resolved") =>
     request<Incident[]>("GET", `/projects/${projectId}/incidents${status ? `?status=${status}` : ""}`),
+  /** Open an incident from a debug run, chat answer, fix or CI run, or add it to an open one. */
+  attachIncident: (projectId: string, body: {
+    kind: IncidentSourceKind; ref_id: string; incident_id?: string; title?: string;
+    severity?: Incident["severity"]; details?: Record<string, string | null | undefined>;
+  }) => request<Incident>("POST", `/projects/${projectId}/incidents/attach`, body),
+  incidentLinks: (projectId: string) =>
+    request<Record<IncidentSourceKind, Record<string, { id: string; title: string; status: string }>>>(
+      "GET", `/projects/${projectId}/incident-links`),
   incident: (projectId: string, id: string) =>
-    request<Incident & { events: IncidentEvent[] }>("GET", `/projects/${projectId}/incidents/${id}`),
+    request<Incident & { events: IncidentEvent[]; links?: { kind: string; ref_id: string }[]; resolve_hint?: string | null }>(
+      "GET", `/projects/${projectId}/incidents/${id}`),
   createIncident: (projectId: string, title: string, document_ids: string[], severity: Incident["severity"]) =>
     request<Incident>("POST", `/projects/${projectId}/incidents`, { title, document_ids, severity }),
   updateIncident: (

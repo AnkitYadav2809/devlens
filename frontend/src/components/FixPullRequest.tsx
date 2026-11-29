@@ -14,6 +14,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { api, type FixFailure, type FixRequest, type FixRun, type FixStage } from "../api";
 import { Dialog, DialogHeader } from "./Dialog";
+import { IncidentButton } from "./IncidentButton";
 import { PostmortemButton } from "./PostmortemButton";
 import Redacted from "./Redacted";
 import { Alert } from "./ui";
@@ -312,6 +313,10 @@ function Timeline({ projectId, fix }: { projectId: string; fix: FixRequest }) {
         {stage === "deploy_failed" && <Failures failures={r.failures} />}
       </Step>
       {r.detail && <Alert kind={stage === "deployed" ? "notice" : "error"}>{r.detail}</Alert>}
+      <li className="fix-postmortem">
+        <span className="hint">Track it with the team: an incident that this fix keeps up to date.</span>
+        <IncidentButton projectId={projectId} kind="fix" refId={fix.action_id} suggestedTitle={fix.payload.title} />
+      </li>
       {["deployed", "merged_no_runs", "merged"].includes(stage) && (
         <li className="fix-postmortem">
           <span className="hint">Fixed? Record it, so the next similar problem starts from here.</span>

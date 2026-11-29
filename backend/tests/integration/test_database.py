@@ -116,3 +116,52 @@ async def test_an_approval_is_recorded_once_even_when_two_arrive_together():
     async with SessionLocal() as session:
         stored = await session.get(ActionRequest, action_id)
     assert stored.status in ("approved", "rejected") and stored.decided_by in ("a", "b")
+
+
+async def test_incident_from_a_debug_run_follows_its_fix():
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy import select
+
+    from app.db.models import ActionRequest, DebugRun, Incident, IncidentEvent
+    from app.incidents import linking
+
+    project_id = await _project_with([("ci.yml", "File: ci.yml (lines 1-3)\nrun: pytest", 0.1)])
+    async with SessionLocal() as session:
+        doc_id = (await session.scalars(select(Document.id).where(Document.project_id == project_id))).first()
+        run = DebugRun(project_id=project_id, user_id="u1", sanitized_question="Why is CI failing?", status="supported",
+                       mode="quick", report={"summary": "pytest can't import opentelemetry", "likely_causes": [
+                           {"cause": "SDK not installed in CI", "evidence": [{"document_id": doc_id, "excerpt": "run: pytest"}]}]})
+        session.add(run)
+        await session.flush()
+        fix = ActionRequest(project_id=project_id, run_id=run.id, kind="open_pr", status="done", requested_by="u1",
+                            decided_by="u1", payload={"source_kind": "debug_run", "source_id": run.id, "title": "Install SDK"},
+                            result={"stage": "checks", "pr_number": 7, "pr_url": "u", "opened_at": datetime.now(timezone.utc).isoformat()},
+                            expires_at=datetime.now(timezone.utc) + timedelta(hours=1))
+        session.add(fix)
+        await session.commit()
+        run_id, fix_id = run.id, fix.id
+
+    incident, new = await linking.attach(project_id=project_id, user_id="u1", kind="debug_run", ref_id=run_id)
+    assert new and incident.title == "pytest can't import opentelemetry" and incident.document_ids == [doc_id]
+    again, new_again = await linking.attach(project_id=project_id, user_id="u1", kind="debug_run", ref_id=run_id,
+                                            incident_id=incident.id)
+    assert not new_again  # linking twice adds nothing
+
+    async with SessionLocal() as session:
+        fix = await session.get(ActionRequest, fix_id)
+    fix.result = {**fix.result, "stage": "deployed"}
+    await linking.on_fix_stage(fix, "deployed")  # found through the debug run it came from
+    async with SessionLocal() as session:
+        await session.execute(Incident.__table__.update().where(Incident.id == incident.id).values(status="resolved"))
+        await session.commit()
+    await linking.on_regression(fix, {"title": "CI failure: CI / tests", "signature": "modulenotfounderror", "document_id": None})
+
+    async with SessionLocal() as session:
+        events = (await session.scalars(select(IncidentEvent.description).where(IncidentEvent.incident_id == incident.id)
+                                        .order_by(IncidentEvent.position))).all()
+        reopened = await session.get(Incident, incident.id)
+    assert events[0] == "Reported: Why is CI failing?" and "DevLens analysis: SDK not installed in CI" in events
+    assert "Fix pull request #7 deployed: the runs on the merge commit passed" in events
+    assert events[-1].startswith("The error came back in CI") and reopened.status == "open"
+    assert len(events) == len(set(events))

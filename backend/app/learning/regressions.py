@@ -109,6 +109,12 @@ async def check() -> int:
                     found += 1
                     break
         await session.commit()
+    for fix in fixes:
+        if (fix.result or {}).get("regression"):
+            # Reopen its incidents and say why (outside the session above, which has committed).
+            from app.incidents.linking import on_regression
+
+            await on_regression(fix, fix.result["regression"])
     return found
 
 
