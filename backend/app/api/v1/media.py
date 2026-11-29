@@ -10,7 +10,7 @@ import logging
 import re
 from collections import Counter
 
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, Field
 
 from app.auth.dependencies import CurrentUser, get_current_user
@@ -27,6 +27,8 @@ logger = logging.getLogger("devlens")
 
 # Spoken answers arrive one sentence per request.
 SPEECH_PER_MINUTE = 120
+# Live transcripts: the app re-sends the recording so far every few seconds while someone talks.
+PARTIAL_PER_MINUTE = 90
 
 router = APIRouter(prefix="/projects", tags=["media"])
 
@@ -98,10 +100,15 @@ class TranscriptResponse(BaseModel):
 async def transcribe_speech(
     project_id: str,
     file: UploadFile = File(...),
+    # A live preview of a recording still in progress: no audit event, and silence isn't an error.
+    partial: bool = Query(default=False),
     user: CurrentUser = Depends(get_current_user),
 ) -> TranscriptResponse:
     await require_project_access(user_id=user.id, project_id=project_id)
-    await check_rate_limit(f"transcribe:{user.id}")
+    if partial:
+        await check_rate_limit(f"transcribe-partial:{user.id}", limit=PARTIAL_PER_MINUTE)
+    else:
+        await check_rate_limit(f"transcribe:{user.id}")
     if not stt.available():
         raise HTTPException(status_code=503, detail="Voice input isn't set up on this server.")
     data = await file.read(settings.AUDIO_MAX_BYTES + 1)
@@ -115,17 +122,23 @@ async def transcribe_speech(
     finally:
         del data
     try:
-        transcript = await stt.transcribe(samples)
+        transcript = await stt.transcribe(samples, await stt.project_vocabulary(project_id), partial=partial)
     except Exception as exc:
         # Model load or inference failures; the type only, never content.
         logger.warning("Transcription failed: %s", type(exc).__name__)
         raise HTTPException(status_code=502, detail="The speech couldn't be transcribed. Try again.")
     finally:
         del samples
+    if not transcript.text and partial:
+        return TranscriptResponse(text="", findings={}, language=transcript.language,
+                                  duration_seconds=round(transcript.duration, 1))
     if not transcript.text:
         raise HTTPException(status_code=422, detail="No speech was heard. Try again a little closer to the microphone.")
     redacted = await sanitize_project(project_id, transcript.text)
     findings = dict(Counter(re.sub(r"_\d+$", "", f.entity_type) for f in redacted.findings))
+    if partial:
+        return TranscriptResponse(text=redacted.text, findings=findings, language=transcript.language,
+                                  duration_seconds=round(transcript.duration, 1))
     async with SessionLocal() as session:
         session.add(AuditEvent(
             project_id=project_id, user_id=user.id, action="speech_transcribed",

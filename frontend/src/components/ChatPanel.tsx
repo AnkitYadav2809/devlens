@@ -406,10 +406,10 @@ export default function ChatPanel({
   const [busy, setBusy] = useState(false);
   // Spoken answers: each redacted sentence is spoken as it arrives.
   const speech = useSpokenAnswers(projectId);
-  // Voice input: the transcript goes into the text box to check and edit; nothing is sent by itself.
-  const voice = useVoiceInput(
-    projectId,
-    (text) => {
+  // Voice input: a live transcript while talking, then a card to check it before it's sent.
+  const voice = useVoiceInput(projectId, {
+    onSend: (text) => send(input.trim() ? `${input.trimEnd()} ${text}` : text),
+    onUse: (text) => {
       setInput((q) => (q.trim() ? `${q.trimEnd()} ${text}` : text));
       requestAnimationFrame(() => {
         const el = textarea.current;
@@ -419,9 +419,10 @@ export default function ChatPanel({
         el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
       });
     },
+    disabled: busy,
     // Starting to talk interrupts whatever is being said.
-    { disabled: busy, onStart: speech.stop },
-  );
+    onStart: speech.stop,
+  });
   const [error, setError] = useState<string | null>(null);
   const [listOpen, setListOpen] = useState(false);
   // Set when this tab just created the conversation, so loading it doesn't wipe the live stream.
@@ -568,7 +569,8 @@ export default function ChatPanel({
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    // While recording, Enter finishes the recording instead (handled by the voice panel).
+    if (e.key === "Enter" && !e.shiftKey && !voice.active) {
       e.preventDefault();
       send(input);
     }
@@ -690,7 +692,7 @@ export default function ChatPanel({
             </div>
           )}
           {screenshot.review}
-          {voice.status}
+          {voice.panel}
           <form className="composer" onSubmit={submit}>
             <textarea
               ref={textarea}

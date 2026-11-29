@@ -152,7 +152,14 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
     (text) => setQuestion((q) => (q.trim() ? `${q.trimEnd()}\n\n${text}` : text)),
     busy,
   );
-  const voice = useVoiceInput(projectId, (text) => setQuestion((q) => (q.trim() ? `${q.trimEnd()} ${text}` : text)), {
+  const voice = useVoiceInput(projectId, {
+    onSend: (text) => {
+      const q = question.trim() ? `${question.trimEnd()} ${text}` : text;
+      setQuestion(q);
+      analyze(q);
+    },
+    onUse: (text) => setQuestion((q) => (q.trim() ? `${q.trimEnd()} ${text}` : text)),
+    sendLabel: mode === "investigate" ? "Investigate" : "Analyze",
     disabled: busy,
   });
 
@@ -163,8 +170,13 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
   // Leaving the page stops listening; the analysis itself finishes on the server.
   useEffect(() => () => abort.current?.abort(), []);
 
-  const submit = async (e: FormEvent) => {
+  const submit = (e: FormEvent) => {
     e.preventDefault();
+    analyze(question);
+  };
+
+  async function analyze(question: string) {
+    if (!question.trim()) return;
     abort.current?.abort();
     const controller = new AbortController();
     abort.current = controller;
@@ -215,7 +227,7 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
     } finally {
       setBusy(false);
     }
-  };
+  }
 
   return (
     <div className="stack">
@@ -247,7 +259,7 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
           />
         </label>
         {screenshot.review}
-        {voice.status}
+        {voice.panel}
         {question.length > LONG_QUESTION_CHARS && (
           <Alert kind="notice">
             Long questions crowd out evidence and are slow on local models. Keep the question short and import logs or

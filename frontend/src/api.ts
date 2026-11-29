@@ -967,10 +967,11 @@ export const api = {
     return request<ScreenshotText>("POST", `/projects/${projectId}/media/ocr`, form);
   },
 
-  transcribe: (projectId: string, recording: Blob, filename: string) => {
+  /** `partial`: a live preview of a recording still in progress (not audited; silence isn't an error). */
+  transcribe: (projectId: string, recording: Blob, filename: string, partial = false) => {
     const form = new FormData();
     form.append("file", recording, filename);
-    return request<Transcript>("POST", `/projects/${projectId}/media/transcribe`, form);
+    return request<Transcript>("POST", `/projects/${projectId}/media/transcribe${partial ? "?partial=true" : ""}`, form);
   },
   /** WAV audio of a piece of an answer, or null when there's nothing worth saying. */
   speech: async (projectId: string, text: string, signal?: AbortSignal): Promise<Blob | null> => {

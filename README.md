@@ -193,9 +193,12 @@ typed. Nothing about the image is stored; an audit event records only the counts
 
 ## Voice
 
-**Ask by voice** (Debug and Chat): click the microphone, speak, click again. The recording is
-transcribed on this server, redacted, and put in the text box for you to check and edit: it's
-never sent by itself, and the recording is never stored (an audit event records only the
+**Ask by voice** (Debug and Chat): click the microphone and talk. A live waveform shows it's
+hearing you, and a live transcript appears as you speak (the recording so far is re-read every
+few seconds, redacted like everything else). Click **Done** (or press Enter; Esc cancels) and the
+full transcript comes back in a **Here's what I heard** card: edit it, then **Send** (Debug:
+**Analyze**), **Edit in box**, **Record again** or **Discard**; Ctrl+Enter sends. Nothing is sent
+without that click, and the recording is never stored (an audit event records only the
 redaction counts and length). **Spoken answers** (the speaker button in Chat, remembered per
 browser): each redacted sentence of the answer is spoken as soon as it's written, with the next
 one prepared while the current one plays. **Listen** on any answer reads it from the start.
@@ -203,7 +206,10 @@ Stop, sending a new question, or starting to talk interrupts it at once.
 
 - **Speech to text**: faster-whisper (`STT_MODEL`, default `small`, int8 on the CPU), with voice
   activity detection so silence isn't turned into invented words. `STT_LANGUAGE=en` keeps
-  transcripts in the language the Privacy Gateway's name detector reads. The model downloads
+  transcripts in the language the Privacy Gateway's name detector reads. Whisper is told the
+  words to expect (common developer terms, plus the project's own folder and file names from its
+  code), and a short list of well-known mishearings is corrected ("engine x" → nginx, "poster
+  is migration" → Postgres migration). The model downloads
   once on first use (about 500 MB for `small`; `base` is faster and less accurate).
 - **Decoding** (WebM/Opus from Chrome and Firefox, MP4 from Safari) runs in a separate process
   limited in time and memory; recordings over `AUDIO_MAX_SECONDS` (120) are refused.
