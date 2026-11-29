@@ -764,8 +764,12 @@ export interface FixRequest {
   kind: "open_pr";
   /** drafting → pending (review) → approved → done (PR opened; see result.stage), or rejected / failed. */
   status: "drafting" | "pending" | "approved" | "done" | "rejected" | "failed" | "expired";
+  created_at?: string | null;
   payload: {
     target: { name: string; where: string };
+    /** The answer it was proposed from. */
+    source_kind?: "chat_message" | "debug_run";
+    source_id?: string;
     title?: string;
     summary?: string;
     diff?: string;
@@ -1060,6 +1064,8 @@ export const api = {
     request<ActionRequest>("POST", `/projects/${projectId}/actions/${actionId}/approve`, edits),
   proposeFix: (projectId: string, source: { kind: "chat_message" | "debug_run"; id: string }) =>
     request<FixRequest>("POST", `/projects/${projectId}/fixes`, { source_kind: source.kind, source_id: source.id }),
+  /** The project's fix pull requests, newest first. */
+  fixes: (projectId: string) => request<FixRequest[]>("GET", `/projects/${projectId}/actions?kind=open_pr`),
   fixStatus: (projectId: string, actionId: string) => request<FixRequest>("GET", `/projects/${projectId}/actions/${actionId}`),
   approveFix: (projectId: string, actionId: string, edits: { title?: string; auto_merge: boolean }) =>
     request<FixRequest>("POST", `/projects/${projectId}/actions/${actionId}/approve`, edits),

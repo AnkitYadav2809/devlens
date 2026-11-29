@@ -41,6 +41,7 @@ def public(req: ActionRequest) -> dict:
         "action_id": req.id, "run_id": req.run_id, "kind": req.kind, "status": req.status, "payload": req.payload,
         "requested_by": req.requested_by, "decided_by": req.decided_by,
         "result": req.result, "expires_at": req.expires_at.isoformat() if req.expires_at else None,
+        "created_at": req.created_at.isoformat() if req.created_at else None,
     }
 
 

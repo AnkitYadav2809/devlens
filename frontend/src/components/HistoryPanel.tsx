@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 
 import { api, type DebugRun, type DocumentSummary, type Role } from "../api";
 import { useAuth } from "../auth";
+import { FixesList } from "./FixPullRequest";
 import Redacted from "./Redacted";
 import Report from "./Report";
 import { Alert, EmptyState } from "./ui";
@@ -34,12 +35,17 @@ export default function HistoryPanel({ projectId, role }: { projectId: string; r
   if (runs === null) return <p className="muted">Loading…</p>;
   if (runs.length === 0)
     return (
-      <EmptyState icon={History} title="No debug runs yet">
-        <p>Analyses from the Debug page are kept here for the whole team.</p>
-      </EmptyState>
+      <div className="stack">
+        <FixesList projectId={projectId} />
+        <EmptyState icon={History} title="No debug runs yet">
+          <p>Analyses from the Debug page are kept here for the whole team.</p>
+        </EmptyState>
+      </div>
     );
 
   return (
+    <div className="stack">
+    <FixesList projectId={projectId} />
     <ul className="list">
       {runs.map((run) => {
         const expanded = open === run.run_id;
@@ -77,5 +83,6 @@ export default function HistoryPanel({ projectId, role }: { projectId: string; r
         );
       })}
     </ul>
+    </div>
   );
 }

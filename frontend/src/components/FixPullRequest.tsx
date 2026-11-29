@@ -10,7 +10,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { api, type FixFailure, type FixRequest, type FixRun, type FixStage } from "../api";
 import { Dialog, DialogHeader } from "./Dialog";
@@ -21,16 +21,183 @@ type Source = { kind: "chat_message" | "debug_run"; id: string };
 
 const ACTIVE: FixStage[] = ["checks", "checks_passed", "merged"];
 
-/** "Propose fix (PR)": drafts a change from this answer and follows it to a merged, deployed fix. */
+// --- The project's fixes, shared by every Fix button and the Fixes list -------------------------
+// One request per project, refreshed when a dialog changes something or closes.
+
+type Store = { list: FixRequest[]; loaded: boolean; listeners: Set<() => void> };
+const stores = new Map<string, Store>();
+
+function store(projectId: string): Store {
+  let s = stores.get(projectId);
+  if (!s) {
+    s = { list: [], loaded: false, listeners: new Set() };
+    stores.set(projectId, s);
+  }
+  return s;
+}
+
+function emit(s: Store) {
+  s.list = [...s.list];
+  s.listeners.forEach((l) => l());
+}
+
+export function refreshFixes(projectId: string) {
+  const s = store(projectId);
+  api.fixes(projectId).then(
+    (list) => {
+      s.list = list;
+      s.loaded = true;
+      emit(s);
+    },
+    () => {},
+  );
+}
+
+function upsertFix(projectId: string, fix: FixRequest) {
+  const s = store(projectId);
+  const rest = s.list.filter((f) => f.action_id !== fix.action_id);
+  s.list = [fix, ...rest].sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""));
+  emit(s);
+}
+
+export function useFixes(projectId: string): FixRequest[] {
+  const s = store(projectId);
+  useEffect(() => {
+    if (!s.loaded) {
+      s.loaded = true; // one fetch, however many buttons ask
+      refreshFixes(projectId);
+    }
+  }, [projectId, s]);
+  const list = useSyncExternalStore(
+    (listener) => {
+      s.listeners.add(listener);
+      return () => s.listeners.delete(listener);
+    },
+    () => s.list,
+  );
+  // While any fix is still moving (drafting, checks, deploy), keep the chips current.
+  const moving = list.some(isActive);
+  useEffect(() => {
+    if (!moving) return;
+    const timer = setInterval(() => refreshFixes(projectId), 15_000);
+    return () => clearInterval(timer);
+  }, [moving, projectId]);
+  return list;
+}
+
+export function isActive(fix: FixRequest): boolean {
+  return ["drafting", "pending", "approved"].includes(fix.status)
+    || (fix.status === "done" && ACTIVE.includes(fix.result?.stage as FixStage));
+}
+
+/** A few words for where a fix has got to. */
+export function fixLabel(fix: FixRequest): string {
+  const pr = fix.result?.pr_number ? `PR #${fix.result.pr_number}` : "PR";
+  switch (fix.status) {
+    case "drafting": return "Drafting fix…";
+    case "pending": return "Fix ready to review";
+    case "approved": return "Opening pull request…";
+    case "rejected": return "Fix rejected";
+    case "expired": return "Fix expired";
+    case "failed": return fix.result?.reason === "not_code" ? "Not a code change" : "Fix not drafted";
+  }
+  const stage: Partial<Record<FixStage, string>> = {
+    checks: "checks running", checks_passed: "ready to merge", checks_failed: "checks failed",
+    no_checks: "no checks ran", merge_blocked: "merge blocked", merged: "deploying",
+    merged_no_runs: "merged", deployed: "deployed", deploy_failed: "deploy failed", closed: "closed",
+  };
+  const said = stage[fix.result?.stage as FixStage];
+  return said ? `${pr} · ${said}` : pr;
+}
+
+function tone(fix: FixRequest): "ok" | "warn" | "busy" | "" {
+  const stage = fix.result?.stage;
+  if (stage === "deployed" || stage === "merged_no_runs") return "ok";
+  if (fix.status === "failed" || ["checks_failed", "deploy_failed", "merge_blocked", "no_checks"].includes(stage ?? "")) return "warn";
+  return isActive(fix) ? "busy" : "";
+}
+
+/**
+ * "Propose fix (PR)": drafts a change from this answer and follows it to a merged, deployed fix.
+ * Once an answer has a fix, the button shows where it's got to and reopens it.
+ */
 export function FixButton({ projectId, source, compact = false }: { projectId: string; source: Source; compact?: boolean }) {
   const [open, setOpen] = useState(false);
+  const existing = useFixes(projectId).find((f) => f.payload.source_id === source.id);
   return (
     <>
-      <button onClick={() => setOpen(true)} title="Draft a code change from this answer as a pull request, for you to review">
-        <GitPullRequest size={14} /> {compact ? "Fix" : "Propose fix (PR)"}
-      </button>
-      {open && <FixDialog projectId={projectId} source={source} onClose={() => setOpen(false)} />}
+      {existing ? (
+        <button
+          onClick={() => setOpen(true)}
+          className={`fix-chip ${tone(existing)}`}
+          title="Open this answer's fix pull request"
+        >
+          {isActive(existing) ? <Loader2 size={13} className="spin" /> : <GitPullRequest size={14} />} {fixLabel(existing)}
+        </button>
+      ) : (
+        <button onClick={() => setOpen(true)} title="Draft a code change from this answer as a pull request, for you to review">
+          <GitPullRequest size={14} /> {compact ? "Fix" : "Propose fix (PR)"}
+        </button>
+      )}
+      {open && (
+        <FixDialog
+          projectId={projectId}
+          source={source}
+          existingId={existing?.action_id}
+          onClose={() => {
+            setOpen(false);
+            refreshFixes(projectId);
+          }}
+        />
+      )}
     </>
+  );
+}
+
+/** Every fix pull request in the project, newest first, each reopening its dialog. */
+export function FixesList({ projectId }: { projectId: string }) {
+  const fixes = useFixes(projectId);
+  const [open, setOpen] = useState<FixRequest | null>(null);
+  if (!fixes.length) return null;
+  return (
+    <section className="card stack">
+      <div className="row" style={{ gap: "0.5rem" }}>
+        <GitPullRequest size={17} />
+        <div className="grow">
+          <h2>Fix pull requests</h2>
+          <p className="hint">Proposed from Chat answers and Debug reports. Open one to review it or follow its checks and deploy.</p>
+        </div>
+      </div>
+      <ul className="list">
+        {fixes.map((f) => (
+          <li key={f.action_id} className="row fix-list-item">
+            <span className={`fix-chip static ${tone(f)}`}>{fixLabel(f)}</span>
+            <span className="grow">
+              <Redacted text={f.payload.title || (f.status === "drafting" ? "Drafting…" : "Fix")} />
+              <span className="muted small">
+                {" "}· {f.payload.source_kind === "debug_run" ? "from Debug" : "from Chat"}
+                {f.created_at ? ` · ${new Date(f.created_at).toLocaleString()}` : ""}
+              </span>
+            </span>
+            {f.result?.pr_url && (
+              <a href={f.result.pr_url} target="_blank" rel="noreferrer" className="small">GitHub <ExternalLink size={12} /></a>
+            )}
+            <button className="secondary" onClick={() => setOpen(f)}>Open</button>
+          </li>
+        ))}
+      </ul>
+      {open && (
+        <FixDialog
+          projectId={projectId}
+          source={{ kind: open.payload.source_kind ?? "chat_message", id: open.payload.source_id ?? "" }}
+          existingId={open.action_id}
+          onClose={() => {
+            setOpen(null);
+            refreshFixes(projectId);
+          }}
+        />
+      )}
+    </section>
   );
 }
 
@@ -146,19 +313,45 @@ function Timeline({ fix }: { fix: FixRequest }) {
   );
 }
 
-function FixDialog({ projectId, source, onClose }: { projectId: string; source: Source; onClose: () => void }) {
-  const [fix, setFix] = useState<FixRequest | null>(null);
+function FixDialog({
+  projectId,
+  source,
+  existingId,
+  onClose,
+}: {
+  projectId: string;
+  source: Source;
+  /** Reopen this fix instead of proposing a new one. */
+  existingId?: string;
+  onClose: () => void;
+}) {
+  const [fix, setFixState] = useState<FixRequest | null>(null);
+  // Every update also refreshes the shared list, so buttons show the latest state.
+  const setFix = (f: FixRequest) => {
+    setFixState(f);
+    upsertFix(projectId, f);
+  };
   const [error, setError] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [autoMerge, setAutoMerge] = useState(false);
   const [busy, setBusy] = useState(false);
   const started = useRef(false);
 
+  const propose = () => {
+    setFixState(null);
+    setTitle("");
+    setAutoMerge(false);
+    setError(null);
+    api.proposeFix(projectId, source).then(setFix, (e) => setError((e as Error).message));
+  };
+
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    api.proposeFix(projectId, source).then(setFix, (e) => setError((e as Error).message));
-  }, [projectId, source]);
+    if (existingId) api.fixStatus(projectId, existingId).then(setFix, (e) => setError((e as Error).message));
+    else propose();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, existingId]);
 
   useEffect(() => {
     if (fix?.payload.title && !title) setTitle(fix.payload.title);
@@ -257,6 +450,14 @@ function FixDialog({ projectId, source, onClose }: { projectId: string; source: 
         {fix?.status === "rejected" && <Alert kind="notice">Rejected. Nothing was changed.</Alert>}
         {fix?.status === "expired" && <Alert kind="notice">This proposal expired without a decision.</Alert>}
         {fix?.status === "done" && fix.result?.stage && <Timeline fix={fix} />}
+        {fix && !isActive(fix) && source.id && (
+          <div className="row spread fix-again">
+            <span className="hint">This fix is finished. You can ask for a new one from the same answer.</span>
+            <button className="secondary" onClick={propose}>
+              <GitPullRequest size={15} /> Propose another fix
+            </button>
+          </div>
+        )}
       </div>
     </Dialog>
   );

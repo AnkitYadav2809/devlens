@@ -4405,3 +4405,52 @@ button.recording {
   background: var(--surface);
   border-top: 1px solid var(--border);
 }
+
+/* A fix's state, on its answer's button and in the Fixes list. */
+.fix-chip {
+  font-variant-numeric: tabular-nums;
+}
+
+.fix-chip.static {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.fix-chip.busy {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.fix-chip.ok {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.fix-chip.warn {
+  border-color: var(--danger);
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.fix-list-item {
+  gap: 0.6rem;
+  flex-wrap: nowrap;
+  align-items: center;
+}
+
+/* The title wraps; the state, the link and Open stay on the row. */
+.fix-list-item > .grow {
+  min-width: 0;
+}
+
+.fix-list-item > :not(.grow) {
+  flex: none;
+}

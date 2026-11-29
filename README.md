@@ -177,6 +177,11 @@ all the way:
 5. **Deploy**: after the merge it follows the runs on the merge commit and reports success, or
    the failure with its log. Failed logs also become knowledge for the next question.
 
+**Getting back to a fix**: closing the dialog doesn't stop anything. The answer's button then shows
+where its fix has got to (*Fix ready to review*, *PR #7 · checks running*, *PR #7 · deployed*…)
+and reopens it; **Debug history** lists every fix in the project, from Chat and Debug, each with
+**Open**. A finished fix offers **Propose another fix** from the same answer.
+
 Needs the GitHub App (or token) to have **Contents: Read and write**, **Pull requests: Read and
 write** and **Actions: Read**. Branch protection and required reviews on GitHub still apply:
 if they block the merge, DevLens says so.

@@ -60,13 +60,18 @@ async def get_action(project_id: str, action_id: str, user: CurrentUser = Depend
 
 @router.get("/{project_id}/actions")
 async def list_actions(
-    project_id: str, status: str | None = Query(default=None, pattern="^(pending|approved|rejected|done|failed|expired)$"),
+    project_id: str,
+    status: str | None = Query(default=None, pattern="^(drafting|pending|approved|rejected|done|failed|expired)$"),
+    kind: str | None = Query(default=None, pattern="^(create_issue|open_pr)$"),
     user: CurrentUser = Depends(get_current_user),
 ) -> list[dict]:
+    """Newest first. kind=open_pr lists fix pull requests (each payload names its source answer)."""
     await require_project_access(user_id=user.id, project_id=project_id)
     query = select(ActionRequest).where(ActionRequest.project_id == project_id)
     if status:
         query = query.where(ActionRequest.status == status)
+    if kind:
+        query = query.where(ActionRequest.kind == kind)
     async with SessionLocal() as session:
         rows = (await session.scalars(query.order_by(ActionRequest.created_at.desc()).limit(100))).all()
     return [actions.public(r) for r in rows]
