@@ -540,6 +540,8 @@ export interface DebugDraft {
 
 export type DebugEvent =
   | { event: "run"; data: { run_id: string; question: string; redactions: number; mode?: DebugMode } }
+  /** Waiting for a worker to start it. */
+  | { event: "queued"; data: Record<string, never> }
   | { event: "agent_step"; data: AgentStep & { state: "active" | "done" } }
   | { event: "status"; data: { step: DebugStep; state: "active" | "done"; detail: string | null } }
   | { event: "draft"; data: DebugDraft }
@@ -781,8 +783,8 @@ export interface Transcript {
 }
 
 // EventSource can't POST or send an Authorization header, so read the SSE stream by hand.
-async function* streamEvents<E>(path: string, body: unknown, signal?: AbortSignal): AsyncGenerator<E> {
-  const res = await send("POST", path, body, signal);
+async function* streamEvents<E>(path: string, body: unknown, signal?: AbortSignal, method = "POST"): AsyncGenerator<E> {
+  const res = await send(method, path, method === "GET" ? undefined : body, signal);
   const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
   for (;;) {
@@ -990,6 +992,9 @@ export const api = {
     return res.status === 204 ? null : res.blob();
   },
 
+  /** Re-attach to a run: every event from the start, then live ones, until it ends. */
+  debugRunEvents: (projectId: string, runId: string, signal?: AbortSignal) =>
+    streamEvents<DebugEvent>(`/projects/${projectId}/debug-runs/${runId}/events`, undefined, signal, "GET"),
   debugStream: (projectId: string, question: string, signal?: AbortSignal, mode: DebugMode = "quick") =>
     streamEvents<DebugEvent>(`/projects/${projectId}/debug/stream`, { question, mode }, signal),
 

@@ -37,8 +37,12 @@ class Settings(BaseSettings):
     # Tools the investigation agent may choose itself, after its opening search. Each is a
     # model call, about 15-30 s on a CPU.
     AGENT_MAX_STEPS: int = 3
-    # Jobs the worker runs at once. They share one local model, so more mostly means slower.
-    WORKER_MAX_JOBS: int = 2
+    # Jobs the worker runs at once. Model calls still take turns (MODEL_CONCURRENCY, people before
+    # background jobs), so this mostly lets a debug run start while a long sync or digest runs.
+    WORKER_MAX_JOBS: int = 4
+    # Debug analyses and investigations run in the worker, so an API restart doesn't stop them and
+    # people can re-attach to their progress. false runs them in the API process (no worker needed).
+    DEBUG_RUNS_IN_WORKER: bool = True
 
     # Logs: "text" for a terminal, "json" (one object per line) for a log collector.
     LOG_LEVEL: str = "INFO"

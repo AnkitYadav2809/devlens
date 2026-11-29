@@ -1,11 +1,12 @@
 import { Bot, CheckCircle2, Circle, History, Loader2, PenLine, Search, Zap } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import {
   api,
   atLeast,
   type DebugDraft,
+  type DebugEvent,
   type DebugMode,
   type DebugResult,
   type DebugStep,
@@ -147,6 +148,25 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
   // Past postmortems like this bug: back in about a second, long before the analysis.
   const [seenBefore, setSeenBefore] = useState<PostmortemMatch[] | null>(null);
   const abort = useRef<AbortController | null>(null);
+  // Waiting for a worker to pick the run up.
+  const [queued, setQueued] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  // The run on screen, kept for this tab so a reload picks it up again.
+  const runKey = `devlens.debugRun.${projectId}`;
+  const remember = (id: string) => {
+    try {
+      sessionStorage.setItem(runKey, id);
+    } catch {
+      /* only a convenience */
+    }
+  };
+  const forget = () => {
+    try {
+      sessionStorage.removeItem(runKey);
+    } catch {
+      /* only a convenience */
+    }
+  };
   const screenshot = useScreenshotAttach(
     projectId,
     (text) => setQuestion((q) => (q.trim() ? `${q.trimEnd()}\n\n${text}` : text)),
@@ -170,6 +190,25 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
   // Leaving the page stops listening; the analysis itself finishes on the server.
   useEffect(() => () => abort.current?.abort(), []);
 
+  // Pick up a run already going: one opened from Debug history (?run=), or the one this tab was
+  // showing before a reload. It kept running on the server either way.
+  useEffect(() => {
+    let id = searchParams.get("run");
+    if (id) setSearchParams({}, { replace: true });
+    else {
+      try {
+        id = sessionStorage.getItem(runKey);
+      } catch {
+        id = null;
+      }
+    }
+    if (id) {
+      const runId = id;
+      follow((signal) => api.debugRunEvents(projectId, runId, signal), "quick", true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId]);
+
   const submit = (e: FormEvent) => {
     e.preventDefault();
     analyze(question);
@@ -177,6 +216,13 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
 
   async function analyze(question: string) {
     if (!question.trim()) return;
+    if (question.trim().length >= 10)
+      api.findFix(projectId, question.trim()).then(setSeenBefore, () => setSeenBefore(null));
+    await follow((signal) => api.debugStream(projectId, question, signal, mode), mode);
+  }
+
+  /** Show a run's progress: a new one, or one already going (after a reload, or from history). */
+  async function follow(open: (signal: AbortSignal) => AsyncGenerator<DebugEvent>, runMode: DebugMode, resumed = false) {
     abort.current?.abort();
     const controller = new AbortController();
     abort.current = controller;
@@ -186,17 +232,31 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
     setElapsed(null);
     setSteps({ privacy: { state: "active", detail: null } });
     setAgentSteps([]);
-    setRunMode(mode);
+    setRunMode(runMode);
     setBusy(true);
-    setSeenBefore(null);
-    if (question.trim().length >= 10)
-      api.findFix(projectId, question.trim()).then(setSeenBefore, () => setSeenBefore(null));
+    setQueued(false);
+    if (!resumed) setSeenBefore(null);
+    let runId: string | null = null;
     try {
-      for await (const ev of api.debugStream(projectId, question, controller.signal, mode)) {
+      for await (const ev of open(controller.signal)) {
         if (ev.event === "run") {
+          runId = ev.data.run_id;
+          remember(runId);
+          if (resumed) {
+            setQuestion(ev.data.question);
+            if (ev.data.mode) setRunMode(ev.data.mode);
+          }
           const n = ev.data.redactions;
-          setSteps({ privacy: { state: "done", detail: n ? `${n} item${n === 1 ? "" : "s"} redacted` : "Nothing to redact" } });
+          setSteps({
+            privacy: {
+              state: "done",
+              detail: resumed ? "Picked up where it was" : n ? `${n} item${n === 1 ? "" : "s"} redacted` : "Nothing to redact",
+            },
+          });
+        } else if (ev.event === "queued") {
+          setQueued(true);
         } else if (ev.event === "status") {
+          setQueued(false);
           const { step, state, detail } = ev.data;
           setSteps((s) => {
             const next = { ...s, [step]: { state, detail } };
@@ -210,24 +270,29 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
             return next;
           });
         } else if (ev.event === "agent_step") {
+          setQueued(false);
           const step = ev.data;
           setAgentSteps((list) => [...list.filter((x) => x.n !== step.n), step].sort((a, b) => a.n - b.n));
         } else if (ev.event === "draft") {
           setDraft(ev.data);
         } else if (ev.event === "done") {
           setResult(ev.data);
-          setElapsed(ev.data.elapsed_ms);
+          setElapsed(resumed ? null : ev.data.elapsed_ms);
           setDraft(null);
+          forget();
         } else if (ev.event === "error") {
           setError(ev.data.detail);
+          forget();
         }
       }
     } catch (err) {
       if ((err as Error).name !== "AbortError") setError((err as Error).message);
     } finally {
       setBusy(false);
+      setQueued(false);
     }
   }
+
 
   return (
     <div className="stack">
@@ -315,6 +380,11 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
           </div>
           <MatchList projectId={projectId} matches={seenBefore} />
         </section>
+      )}
+      {queued && (
+        <p className="hint row" style={{ gap: "0.4rem" }}>
+          <Loader2 size={14} className="spin" /> Waiting for the background worker to start the analysis…
+        </p>
       )}
       {steps && (busy || !result) && <StepList steps={steps} mode={runMode} agentSteps={agentSteps} />}
       {busy && (

@@ -1,5 +1,6 @@
 import { Bot, ChevronDown, ChevronRight, History, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 
 import { api, type DebugRun, type DocumentSummary, type Role } from "../api";
 import { useAuth } from "../auth";
@@ -59,6 +60,11 @@ export default function HistoryPanel({ projectId, role }: { projectId: string; r
                 </span>
               )}
               <span className={`badge status-${run.status}`}>{run.status.replace("_", " ")}</span>
+              {run.status === "running" && (
+                <Link to={`../debug?run=${run.run_id}`} className="badge accent" onClick={(e) => e.stopPropagation()}>
+                  Watch progress
+                </Link>
+              )}
               <span className="muted small nowrap">{new Date(run.created_at).toLocaleString()}</span>
               {(run.user_id === user?.id || role === "admin") && (
                 <button className="icon-btn danger" aria-label="Delete run" onClick={() => remove(run)}>

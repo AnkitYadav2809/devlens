@@ -248,7 +248,9 @@ workers can't send the same digest. Admins can email themselves a preview of the
 ## Background worker
 
 Long jobs run in a separate worker process, queued in Redis with [arq](https://arq-docs.helpmanual.io/):
-incident timelines, digests, evaluations, connector syncs and emails, plus the hourly maintenance
+debug analyses and investigations (an API restart doesn't stop them; their progress streams through
+Redis, so reloading the page or opening **Watch progress** in Debug history picks a run up again,
+and a run cut off by a worker restart resumes from its last LangGraph checkpoint), incident timelines, digests, evaluations, connector syncs and emails, plus the hourly maintenance
 and the connector auto-sync schedule. Jobs survive API restarts and deploys, and a job that was
 running when the worker stopped is picked up again when it restarts. Start it next to the API:
 
@@ -261,8 +263,9 @@ react to code changes; `.env` is read once, when each process starts. Connector 
 worker, so a worker started before you added a provider's keys fails with "isn't set" errors.
 
 If the worker isn't running, the app shows a banner and jobs wait in the queue. With SMTP unset,
-emails (reset and invite links) are printed in the **worker's** terminal. `WORKER_MAX_JOBS` (2)
-sets how many jobs run at once; they share one local model, so more mostly means slower.
+emails (reset and invite links) are printed in the **worker's** terminal. `WORKER_MAX_JOBS` (4)
+sets how many jobs run at once; model calls still take turns (`MODEL_CONCURRENCY`), people before
+background jobs. For development without a worker, `DEBUG_RUNS_IN_WORKER=false` runs analyses in the API.
 
 ## Connectors
 

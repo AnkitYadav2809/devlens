@@ -7,13 +7,16 @@ from contextlib import AsyncExitStack
 from arq import cron, func
 
 from app.ai.checkpointing import open_checkpointer
+from app.agent.graph import build_investigate_graph
 from app.ai.gateway import background
+from app.ai.graph import build_debug_graph
 from app.connectors import sync as connector_sync
 from app.core import jobs
 from app.core.config import settings
 from app.core.email import send_email
 from app.core.maintenance import run_retention
 from app.core.telemetry import setup_logging, setup_tracing
+from app.debugging import runner
 from app.db.session import engine
 from app.digests import service as digests
 from app.evals import service as evals
@@ -29,6 +32,16 @@ async def startup(ctx: dict) -> None:
     setup_tracing("devlens-worker", engine=engine)
     ctx["stack"] = stack = AsyncExitStack()
     ctx["checkpointer"] = await stack.enter_async_context(open_checkpointer())
+    ctx["graphs"] = {
+        "quick": build_debug_graph(ctx["checkpointer"]),
+        "investigate": build_investigate_graph(ctx["checkpointer"]),
+    }
+
+
+async def debug_run(ctx: dict, run_id: str, project_id: str, user_id: str, question: str, mode: str) -> None:
+    # Someone is waiting for this one: interactive priority at the model (no background()).
+    await runner.execute(ctx["graphs"], ctx["checkpointer"], run_id=run_id, project_id=project_id,
+                         user_id=user_id, question=question, mode=mode)
 
 
 async def shutdown(ctx: dict) -> None:
@@ -76,6 +89,8 @@ async def sync_due_connectors(ctx: dict) -> None:
 class WorkerSettings:
     redis_settings = jobs.redis_settings()
     functions = [
+        # Retried if the worker stops mid-run; the graph resumes from its checkpoint.
+        func(debug_run, timeout=HOUR, max_tries=3),
         func(incident_timeline, timeout=2 * HOUR),
         func(postmortem_draft, timeout=HOUR),
         func(digest, timeout=HOUR),
