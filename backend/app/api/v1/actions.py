@@ -40,11 +40,12 @@ async def propose_fix(project_id: str, body: FixIn, user: CurrentUser = Depends(
     await require_project_access(user_id=user.id, project_id=project_id, min_role="member")
     await check_rate_limit(f"fix:{user.id}", limit=5)
     try:
-        req = await fixes.start(project_id=project_id, user_id=user.id, source_kind=body.source_kind,
-                                source_id=body.source_id)
+        req, new = await fixes.start(project_id=project_id, user_id=user.id, source_kind=body.source_kind,
+                                     source_id=body.source_id)
     except fixes.FixError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc))
-    return actions.public(req)
+    # existing: this answer's fix still in progress, returned instead of starting a second one.
+    return {**actions.public(req), "existing": not new}
 
 
 @router.get("/{project_id}/actions/{action_id}")

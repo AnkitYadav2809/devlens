@@ -326,6 +326,9 @@ function FixDialog({
   onClose: () => void;
 }) {
   const [fix, setFixState] = useState<FixRequest | null>(null);
+  const [reused, setReused] = useState(false);
+  // Every fix proposed from this answer, newest first, to switch between them.
+  const siblings = useFixes(projectId).filter((f) => source.id && f.payload.source_id === source.id);
   // Every update also refreshes the shared list, so buttons show the latest state.
   const setFix = (f: FixRequest) => {
     setFixState(f);
@@ -342,7 +345,19 @@ function FixDialog({
     setTitle("");
     setAutoMerge(false);
     setError(null);
-    api.proposeFix(projectId, source).then(setFix, (e) => setError((e as Error).message));
+    api.proposeFix(projectId, source).then((f) => {
+      setReused(Boolean(f.existing));
+      setFix(f);
+    }, (e) => setError((e as Error).message));
+  };
+
+  const show = (id: string) => {
+    if (id === fix?.action_id) return;
+    setReused(false);
+    setTitle("");
+    setAutoMerge(false);
+    setError(null);
+    api.fixStatus(projectId, id).then(setFix, (e) => setError((e as Error).message));
   };
 
   useEffect(() => {
@@ -389,6 +404,27 @@ function FixDialog({
     <Dialog label="Propose a fix" onClose={onClose}>
       <DialogHeader title="Propose a fix as a pull request" onClose={onClose} />
       <div className="stack fix-dialog">
+        {siblings.length > 1 && (
+          <div className="fix-siblings" role="tablist" aria-label="Fixes for this answer">
+            {siblings.map((f, i) => (
+              <button
+                key={f.action_id}
+                role="tab"
+                aria-selected={f.action_id === fix?.action_id}
+                className={`fix-sibling ${f.action_id === fix?.action_id ? "on" : ""}`}
+                onClick={() => show(f.action_id)}
+                title={f.created_at ? new Date(f.created_at).toLocaleString() : undefined}
+              >
+                {i === 0 ? "Latest" : `Earlier ${i}`}: {fixLabel(f)}
+              </button>
+            ))}
+          </div>
+        )}
+        {reused && (
+          <Alert kind="notice">
+            This answer already has a fix in progress, so here it is instead of starting a second one.
+          </Alert>
+        )}
         {error && <Alert kind="error">{error}</Alert>}
         {!fix && !error && (
           <p className="hint row" style={{ gap: "0.4rem" }}><Loader2 size={14} className="spin" /> Starting…</p>

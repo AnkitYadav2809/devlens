@@ -4454,3 +4454,25 @@ button.recording {
 .fix-list-item > :not(.grow) {
   flex: none;
 }
+
+/* Switching between the fixes proposed from one answer. */
+.fix-siblings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  padding-bottom: 0.6rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.fix-sibling {
+  font-size: 0.8rem;
+  padding: 0.3rem 0.65rem;
+  border-radius: 999px;
+}
+
+.fix-sibling.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}

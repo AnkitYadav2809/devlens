@@ -132,3 +132,20 @@ async def test_a_person_merging_on_github_is_noticed(gh):
     gh(FakeGitHub({}, merged=True))
     new = await fixes.advance(_req(stage="checks_passed"))
     assert new["stage"] == "merged" and new["merge_sha"] == "m" * 40
+
+
+def test_only_misquotes_get_a_second_try():
+    assert fixes.retryable_problem("x.yml: the text to replace appears 0 times in the file, not exactly once")
+    assert fixes.retryable_problem("x.yml: after the edit the file no longer parses (ScannerError).")
+    assert not fixes.retryable_problem("x.yml: the text to replace includes something that was redacted")
+    assert not fixes.retryable_problem("x.yml: the new text contains something that looks like a secret.")
+
+
+def test_which_fixes_count_as_in_progress():
+    def req(status, stage=None):
+        return SimpleNamespace(status=status, result={"stage": stage} if stage else None)
+
+    assert all(fixes.in_progress(req(s)) for s in ("drafting", "pending", "approved"))
+    assert fixes.in_progress(req("done", "checks")) and fixes.in_progress(req("done", "merged"))
+    assert not any(fixes.in_progress(r) for r in (req("failed"), req("rejected"), req("done", "deployed"),
+                                                   req("done", "checks_failed"), req("expired")))

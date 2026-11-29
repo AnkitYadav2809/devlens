@@ -765,6 +765,8 @@ export interface FixRequest {
   /** drafting → pending (review) → approved → done (PR opened; see result.stage), or rejected / failed. */
   status: "drafting" | "pending" | "approved" | "done" | "rejected" | "failed" | "expired";
   created_at?: string | null;
+  /** Proposing returned this answer's fix that's still in progress, instead of starting another. */
+  existing?: boolean;
   payload: {
     target: { name: string; where: string };
     /** The answer it was proposed from. */

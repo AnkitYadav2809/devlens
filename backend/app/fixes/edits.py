@@ -41,32 +41,110 @@ class FileState:
     edits: list[dict] = field(default_factory=list)
 
 
-def check_edit(edit: dict, file: FileState) -> None:
+def locate(text: str, search: str) -> tuple[int, int, bool] | None:
+    """Where `search` is in `text`: (start, end, exact). None unless it's found exactly once.
+
+    Small models often quote a file with different indentation or trailing spaces. So when the
+    exact text isn't there once, the quoted lines are matched ignoring leading and trailing
+    whitespace, and the file's own lines are used.
+    """
+    if text.count(search) == 1:
+        start = text.index(search)
+        return start, start + len(search), True
+    wanted = [line.strip() for line in search.strip("\n").splitlines()]
+    while wanted and not wanted[0]:
+        wanted.pop(0)
+    while wanted and not wanted[-1]:
+        wanted.pop()
+    if not wanted:
+        return None
+    lines = text.splitlines(keepends=True)
+    stripped = [line.strip() for line in lines]
+    n = len(wanted)
+    hits = [i for i in range(len(lines) - n + 1) if stripped[i:i + n] == wanted]
+    if len(hits) != 1:
+        return None
+    start = sum(len(line) for line in lines[:hits[0]])
+    region = "".join(lines[hits[0]:hits[0] + n])
+    end = start + len(region.rstrip("\r\n"))
+    return start, end, False
+
+
+def _indent(line: str) -> str:
+    return line[: len(line) - len(line.lstrip())]
+
+
+def reindent(replace: str, quoted: str, region: str) -> str:
+    """Give the replacement the file's indentation, line by line.
+
+    Lines the file already has (the same text) take the file's indentation. New lines keep their
+    indentation relative to the line before them, as the model wrote it: so when the model
+    flattened everything ("on:" / "workflow_dispatch:" / "push:"), "push:" lands beside
+    "workflow_dispatch:", and "branches:" under it.
+    """
+    in_file: dict[str, str] = {}
+    for line in region.splitlines():
+        if line.strip():
+            in_file.setdefault(line.strip(), _indent(line))
+    out: list[str] = []
+    history: list[tuple[int, str]] = []  # (the model's indent width, the indent used) per line so far
+    for line in replace.strip("\n").splitlines():
+        text = line.strip()
+        if not text:
+            out.append("")
+            continue
+        width = len(_indent(line))
+        if text in in_file:
+            indent = in_file[text]
+        elif not history:
+            indent = _indent(line)
+        else:
+            prev_width, prev_indent = history[-1]
+            if width >= prev_width:
+                indent = prev_indent + " " * (width - prev_width)
+            else:
+                # Dedented: line up with the last line the model had at this depth.
+                indent = next((used for w, used in reversed(history) if w == width), prev_indent[: max(0, len(prev_indent) - (prev_width - width))])
+        history.append((width, indent))
+        out.append(indent + text)
+    return "\n".join(out)
+
+
+def check_edit(edit: dict, file: FileState) -> tuple[str, str]:
+    """The exact region of the file to replace and its replacement, or EditRejected."""
     search, replace = edit.get("search") or "", edit.get("replace")
     if not isinstance(replace, str):
         raise EditRejected(f"{file.path}: the edit has no replacement text.")
     if not search.strip():
         raise EditRejected(f"{file.path}: the edit doesn't say what to replace.")
-    seen = file.new_redacted.count(search)
-    if seen != 1:
-        raise EditRejected(f"{file.path}: the text to replace appears {seen} times in the file, not exactly once.")
-    if file.new_real.count(search) != 1:
+    found = locate(file.new_redacted, search)
+    if found is None:
+        exact = file.new_redacted.count(search)
+        raise EditRejected(f"{file.path}: the text to replace appears {exact} times in the file, not exactly once "
+                           "(even ignoring indentation).")
+    start, end, exact = found
+    region = file.new_redacted[start:end]
+    if file.new_real.count(region) != 1:
         raise EditRejected(f"{file.path}: the text to replace includes something that was redacted, so it can't be "
                            "edited safely from here.")
+    if not exact:
+        replace = reindent(replace, search, region)
     if PLACEHOLDER.search(replace):
         raise EditRejected(f"{file.path}: the new text contains a redaction placeholder; it would put "
                            "\"<…>\" into the real file.")
     if any(p.regex.search(replace) for p in SECRET_PATTERNS):
         raise EditRejected(f"{file.path}: the new text contains something that looks like a secret.")
+    return region, replace
 
 
 def apply_edits(file: FileState, edits: list[dict]) -> FileState:
     file.new_real, file.new_redacted = file.real, file.redacted
     for edit in edits:
-        check_edit(edit, file)
-        file.new_real = file.new_real.replace(edit["search"], edit["replace"], 1)
-        file.new_redacted = file.new_redacted.replace(edit["search"], edit["replace"], 1)
-        file.edits.append({"search": edit["search"], "replace": edit["replace"]})
+        region, replace = check_edit(edit, file)
+        file.new_real = file.new_real.replace(region, replace, 1)
+        file.new_redacted = file.new_redacted.replace(region, replace, 1)
+        # Stored as exact text, so re-applying when the PR is opened needs no guessing.
+        file.edits.append({"search": region, "replace": replace})
     check_syntax(file.path, file.new_real)
     return file
 

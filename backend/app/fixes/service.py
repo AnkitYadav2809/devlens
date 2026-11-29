@@ -51,6 +51,20 @@ _PATH = re.compile(r"[\w.@-]+(?:/[\w.@-]+)*\.[A-Za-z0-9]{1,8}\b|(?:^|\s)(\.githu
 OK_CONCLUSIONS = ("success", "skipped", "neutral")
 
 json_llm = model_for("analysis", json=True)
+# A second attempt when the model misquoted the file: minutes more on a CPU, but often enough.
+RETRIES = 1
+
+RETRY_PROMPT = """That edit couldn't be used: {problem}
+
+"search" must be copied character for character from the file shown above, including indentation,
+and appear exactly once. Copy two to five whole lines around the change, exactly as they are. Answer
+with the same JSON shape again."""
+
+
+def retryable_problem(problem: str) -> bool:
+    """Misquotes are worth a second try; refusals for safety (redacted text, secrets) aren't."""
+    return any(k in problem for k in ("appears", "doesn't say", "not one of the files", "no replacement", "don't change",
+                                     "no longer parses"))
 
 FIX_PROMPT = """You turn a diagnosis of a software problem into the smallest correct code change.
 
@@ -93,9 +107,26 @@ async def _github_target(session, project_id: str) -> Connector | None:
     )
 
 
-async def start(*, project_id: str, user_id: str, source_kind: str, source_id: str) -> ActionRequest:
-    """Record the proposal and queue the draft (a model call: minutes on a CPU)."""
+def in_progress(req: ActionRequest) -> bool:
+    return req.status in ("drafting", "pending", "approved") or (
+        req.status == "done" and (req.result or {}).get("stage") in ACTIVE_STAGES)
+
+
+async def start(*, project_id: str, user_id: str, source_kind: str, source_id: str) -> tuple[ActionRequest, bool]:
+    """Record the proposal and queue the draft (a model call: minutes on a CPU).
+
+    One fix at a time per answer: if one is still in progress, that one is returned instead
+    (the bool says whether it's new), whoever asks and however often.
+    """
     async with SessionLocal() as session:
+        earlier = (await session.scalars(
+            select(ActionRequest).where(ActionRequest.project_id == project_id, ActionRequest.kind == "open_pr",
+                                        ActionRequest.payload["source_id"].astext == source_id)
+            .order_by(ActionRequest.created_at.desc())
+        )).all()
+        current = next((r for r in earlier if in_progress(r)), None)
+        if current is not None:
+            return current, False
         target = await _github_target(session, project_id)
         if target is None:
             raise FixError(409, "Connect a GitHub repository first (Connectors).")
@@ -119,7 +150,7 @@ async def start(*, project_id: str, user_id: str, source_kind: str, source_id: s
                                details={"action_id": req.id, "source_kind": source_kind}))
         await session.commit()
     await jobs.enqueue("fix_draft", req.id, job_id=f"fix-draft:{req.id}")
-    return req
+    return req, True
 
 
 async def _diagnosis(session, req: ActionRequest) -> tuple[str, set[str]]:
@@ -214,24 +245,38 @@ async def draft(action_id: str) -> None:
 
     shown = "\n\n".join(f"=== {path} ===\n{f.redacted}" for path, f in files.items())
     messages = [("human", FIX_PROMPT.format(diagnosis=diagnosis, files=shown))]
-    try:
-        with usage_scope(project_id=req.project_id, user_id=req.requested_by, feature="fix_draft", ref_id=action_id):
-            reply = await asyncio.wait_for(json_llm.ainvoke(messages),
-                                           timeout=settings.MODEL_TIMEOUT_SECONDS + settings.MODEL_QUEUE_TIMEOUT_SECONDS)
-        proposal = json.loads(reply.content[reply.content.find("{"): reply.content.rfind("}") + 1])
-    except Exception as exc:
-        logger.warning("Fix draft failed: %s", type(exc).__name__)
-        return await _fail(action_id, "The model couldn't draft a change. Try again, or make it by hand.")
+    first_problem = None
+    for attempt in range(1 + RETRIES):
+        try:
+            with usage_scope(project_id=req.project_id, user_id=req.requested_by, feature="fix_draft", ref_id=action_id):
+                reply = await asyncio.wait_for(json_llm.ainvoke(messages),
+                                               timeout=settings.MODEL_TIMEOUT_SECONDS + settings.MODEL_QUEUE_TIMEOUT_SECONDS)
+            proposal = json.loads(reply.content[reply.content.find("{"): reply.content.rfind("}") + 1])
+        except Exception as exc:
+            logger.warning("Fix draft failed: %s", type(exc).__name__)
+            return await _fail(action_id, "The model couldn't draft a change. Try again, or make it by hand.")
 
-    outside = (proposal.get("not_a_code_change") or "").strip()
-    raw_edits = proposal.get("edits") if isinstance(proposal.get("edits"), list) else []
-    if outside and not raw_edits:
-        return await _fail(action_id, _redact(outside, hashes), reason="not_code")
-    try:
-        done, patch = edits.build(files, [e for e in raw_edits if isinstance(e, dict)])
-    except EditRejected as exc:
-        detail = str(exc) + (f"\n\nThe model also said: {_redact(outside, hashes)}" if outside else "")
-        return await _fail(action_id, detail, reason="rejected")
+        outside = (proposal.get("not_a_code_change") or "").strip()
+        raw_edits = proposal.get("edits") if isinstance(proposal.get("edits"), list) else []
+        if outside and not raw_edits:
+            return await _fail(action_id, _redact(outside, hashes), reason="not_code")
+        for f in files.values():
+            f.edits = []  # a retry starts from the files as they are
+        try:
+            done, patch = edits.build(files, [e for e in raw_edits if isinstance(e, dict)])
+            break
+        except EditRejected as exc:
+            first_problem = first_problem or str(exc)
+            if attempt < RETRIES and retryable_problem(str(exc)):
+                # Tell the model exactly what was wrong and let it try once more.
+                messages += [("ai", reply.content), ("human", RETRY_PROMPT.format(problem=str(exc)))]
+                continue
+            detail = (f"The model couldn't quote the file exactly, even after a second try ({exc}). Small local models "
+                      "often can't; a larger one (OLLAMA_MODEL_ANALYSIS) does better, or make the change by hand."
+                      if attempt else str(exc))
+            if outside:
+                detail += f"\n\nThe model also said: {_redact(outside, hashes)}"
+            return await _fail(action_id, detail, reason="rejected")
     title = _redact((proposal.get("title") or "Fix from DevLens").strip(), hashes)[:200]
     summary = _redact((proposal.get("summary") or "").strip(), hashes)
     payload = {

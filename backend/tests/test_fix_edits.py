@@ -70,3 +70,38 @@ def test_unusable_edits_are_refused(edit, why):
 def test_python_must_still_parse():
     with pytest.raises(EditRejected, match="parses"):
         edits.build(_file("m.py", "x = 1\n"), [{"path": "m.py", "search": "x = 1", "replace": "x = (1"}])
+
+
+def test_a_quote_with_different_indentation_is_matched_and_reindented():
+    # The model dropped the YAML indentation; the file's own lines are used and the new text indented to fit.
+    quoted = "on:\nworkflow_dispatch:"
+    files = _file()
+    done, patch = edits.build(files, [{"path": "deploy.yml", "search": quoted,
+                                        "replace": "on:\n  workflow_dispatch:\n  push:\n    branches: [main]"}])
+    assert "on:\n  workflow_dispatch:\n  push:\n    branches: [main]\n" in done[0].new_real
+    assert done[0].edits[0]["search"] == "on:\n  workflow_dispatch:"  # stored exactly as in the file
+
+
+def test_indented_blocks_keep_their_relative_indentation():
+    real = "jobs:\n  deploy:\n    runs-on: ubuntu-latest\n    environment: staging\n"
+    files = _file("d.yml", real)
+    done, _ = edits.build(files, [{"path": "d.yml", "search": "runs-on: ubuntu-latest\nenvironment: staging",
+                                   "replace": "runs-on: ubuntu-latest\nenvironment: production"}])
+    assert done[0].new_real == "jobs:\n  deploy:\n    runs-on: ubuntu-latest\n    environment: production\n"
+
+
+def test_loose_matching_still_refuses_ambiguous_or_redacted_text():
+    real = "a:\n  x: 1\nb:\n  x: 1\n"
+    with pytest.raises(EditRejected, match="not exactly once"):
+        edits.build(_file("t.yml", real), [{"path": "t.yml", "search": "x: 1", "replace": "x: 2"}])
+    real, redacted = "owner:\n  name: Priya\n", "owner:\n  name: <PERSON_1>\n"
+    with pytest.raises(EditRejected, match="redacted"):
+        edits.build(_file("o.yml", real, redacted), [{"path": "o.yml", "search": "name: <PERSON_1>", "replace": "name: x"}])
+
+
+def test_a_flattened_quote_and_replacement_get_the_files_structure_back():
+    # What failed on a real workflow: the model dropped all indentation in both quote and replacement.
+    files = _file()
+    done, _ = edits.build(files, [{"path": "deploy.yml", "search": "on:\nworkflow_dispatch:",
+                                   "replace": "on:\nworkflow_dispatch:\npush:\n  branches: [main]"}])
+    assert "on:\n  workflow_dispatch:\n  push:\n    branches: [main]\n" in done[0].new_real
