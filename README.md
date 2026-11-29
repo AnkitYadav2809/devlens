@@ -157,6 +157,17 @@ duplicates refused, audited); rejecting resumes it without filing. The decision 
 (two people clicking at once can't both win), and requests not decided within
 `CHECKPOINT_RETENTION_HOURS` (24) expire. Enforced by the graph and the API, not by the UI.
 
+## From an answer to an issue, a fix, or a postmortem
+
+A verified Debug report offers the next steps side by side: **Create issue** (track it),
+**Propose fix (PR)** (change the code; see below) and **Write postmortem** (record it once it's
+solved). A postmortem from a report is written instantly from what DevLens verified, with no model
+call: the summary, each verified cause with its quoted evidence, the suggested fixes and
+verification steps as action items, and the resolution from a merged fix PR or a filed issue.
+A fix PR that deploys offers *Write postmortem* too. Each analysis and each fix gets one
+postmortem; afterwards the button opens it. Edit it and **publish** it: published postmortems
+are what **Seen before**, Debug and Chat find the next time something similar happens.
+
 ## Fixes as pull requests
 
 **Propose fix (PR)** on a Chat answer or a verified Debug report (members) drafts the smallest code

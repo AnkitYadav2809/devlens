@@ -11,7 +11,7 @@ from app.connectors.base import ConnectorError
 from app.core.rate_limit import check_rate_limit
 from app.db.models import AuditEvent, Incident, IncidentEvent, Postmortem
 from app.db.session import SessionLocal
-from app.postmortems import service
+from app.postmortems import from_sources, service
 from app.privacy.project import sanitize_project_text
 from app.projects.service import require_project_access
 
@@ -292,3 +292,48 @@ async def export_postmortem(project_id: str, postmortem_id: str, user: CurrentUs
     async with SessionLocal() as session:
         pm = await _get(session, project_id, postmortem_id)
     return service.to_markdown(pm) + "\n\n_Written with DevLens. Names and secrets are redacted._\n"
+
+
+class SourcePostmortem(BaseModel):
+    id: str
+    title: str
+    status: str
+    new: bool = False
+
+
+async def _from_source(project_id: str, user: CurrentUser, make) -> SourcePostmortem:
+    await require_project_access(user_id=user.id, project_id=project_id, min_role="member")
+    await check_rate_limit(f"postmortem:{user.id}", limit=10)
+    try:
+        pm, new = await make()
+    except from_sources.SourceError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc))
+    return SourcePostmortem(id=pm.id, title=pm.title, status=pm.status, new=new)
+
+
+@router.post("/{project_id}/debug-runs/{run_id}/postmortem", response_model=SourcePostmortem)
+async def postmortem_from_debug_run(project_id: str, run_id: str, user: CurrentUser = Depends(get_current_user)):
+    """Draft a postmortem from a verified analysis (no model call), or return the one it has."""
+    return await _from_source(project_id, user, lambda: from_sources.from_debug_run(
+        project_id=project_id, run_id=run_id, user_id=user.id))
+
+
+@router.post("/{project_id}/fixes/{fix_id}/postmortem", response_model=SourcePostmortem)
+async def postmortem_from_fix(project_id: str, fix_id: str, user: CurrentUser = Depends(get_current_user)):
+    """Draft a postmortem from a fix pull request, or return the one it has."""
+    return await _from_source(project_id, user, lambda: from_sources.from_fix(
+        project_id=project_id, fix_id=fix_id, user_id=user.id))
+
+
+@router.get("/{project_id}/postmortem-links")
+async def postmortem_links(project_id: str, user: CurrentUser = Depends(get_current_user)) -> dict:
+    """Which analyses and fixes already have a postmortem: {"debug_runs": {id: pm}, "fixes": {id: pm}}."""
+    await require_project_access(user_id=user.id, project_id=project_id)
+    async with SessionLocal() as session:
+        rows = (await session.scalars(
+            select(Postmortem).where(Postmortem.project_id == project_id,
+                                     (Postmortem.debug_run_id.is_not(None)) | (Postmortem.fix_id.is_not(None)))
+        )).all()
+    link = lambda pm: {"id": pm.id, "title": pm.title, "status": pm.status}  # noqa: E731
+    return {"debug_runs": {pm.debug_run_id: link(pm) for pm in rows if pm.debug_run_id},
+            "fixes": {pm.fix_id: link(pm) for pm in rows if pm.fix_id}}

@@ -15,6 +15,7 @@ import { atLeast, type DebugResult, type DocumentSummary, type Feedback, type Ro
 import AgentSteps from "./AgentSteps";
 import FeedbackButtons from "./FeedbackButtons";
 import { FixButton } from "./FixPullRequest";
+import { PostmortemButton } from "./PostmortemButton";
 import { IssueButton, useIssueLinks } from "./Issues";
 import Redacted from "./Redacted";
 
@@ -146,7 +147,10 @@ export default function Report({
             <IssueButton projectId={projectId} source={{ kind: "debug_run", id: result.run_id, item: -1 }} links={links} onCreated={add} label="Create issue from report" />
           )}
           {canFile && result.status === "supported" && (
-            <FixButton projectId={projectId} source={{ kind: "debug_run", id: result.run_id }} />
+            <>
+              <FixButton projectId={projectId} source={{ kind: "debug_run", id: result.run_id }} />
+              <PostmortemButton projectId={projectId} source={{ kind: "debug_run", id: result.run_id }} />
+            </>
           )}
         </div>
       )}

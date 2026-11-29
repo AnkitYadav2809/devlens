@@ -4476,3 +4476,12 @@ button.recording {
   color: var(--accent);
   font-weight: 600;
 }
+
+.fix-postmortem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--border);
+}

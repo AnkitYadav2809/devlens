@@ -468,6 +468,11 @@ class Postmortem(Base):
     incident_id: Mapped[str | None] = mapped_column(
         ForeignKey("incidents.id", ondelete="SET NULL"), nullable=True, unique=True
     )
+    # Or the debug analysis / fix pull request it was written from; one postmortem each.
+    debug_run_id: Mapped[str | None] = mapped_column(
+        ForeignKey("debug_runs.id", ondelete="SET NULL"), nullable=True
+    )
+    fix_id: Mapped[str | None] = mapped_column(ForeignKey("action_requests.id", ondelete="SET NULL"), nullable=True)
     title: Mapped[str] = mapped_column(String(200))
     severity: Mapped[str | None] = mapped_column(String(16), nullable=True)  # low | medium | high | critical
     status: Mapped[str] = mapped_column(String(16), default="draft")  # draft | published

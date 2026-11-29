@@ -14,6 +14,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { api, type FixFailure, type FixRequest, type FixRun, type FixStage } from "../api";
 import { Dialog, DialogHeader } from "./Dialog";
+import { PostmortemButton } from "./PostmortemButton";
 import Redacted from "./Redacted";
 import { Alert } from "./ui";
 
@@ -275,7 +276,7 @@ function Step({ state, icon: Icon, title, children }: { state: StepState; icon: 
   );
 }
 
-function Timeline({ fix }: { fix: FixRequest }) {
+function Timeline({ projectId, fix }: { projectId: string; fix: FixRequest }) {
   const r = fix.result ?? {};
   const stage = r.stage!;
   const checks: StepState =
@@ -309,6 +310,12 @@ function Timeline({ fix }: { fix: FixRequest }) {
         {stage === "deploy_failed" && <Failures failures={r.failures} />}
       </Step>
       {r.detail && <Alert kind={stage === "deployed" ? "notice" : "error"}>{r.detail}</Alert>}
+      {["deployed", "merged_no_runs", "merged"].includes(stage) && (
+        <li className="fix-postmortem">
+          <span className="hint">Fixed? Record it, so the next similar problem starts from here.</span>
+          <PostmortemButton projectId={projectId} source={{ kind: "fix", id: fix.action_id }} />
+        </li>
+      )}
     </ol>
   );
 }
@@ -485,7 +492,7 @@ function FixDialog({
         )}
         {fix?.status === "rejected" && <Alert kind="notice">Rejected. Nothing was changed.</Alert>}
         {fix?.status === "expired" && <Alert kind="notice">This proposal expired without a decision.</Alert>}
-        {fix?.status === "done" && fix.result?.stage && <Timeline fix={fix} />}
+        {fix?.status === "done" && fix.result?.stage && <Timeline projectId={projectId} fix={fix} />}
         {fix && !isActive(fix) && source.id && (
           <div className="row spread fix-again">
             <span className="hint">This fix is finished. You can ask for a new one from the same answer.</span>

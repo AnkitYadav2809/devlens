@@ -811,6 +811,8 @@ export interface ActionRequest {
   expires_at: string | null;
 }
 
+export interface PostmortemLink { id: string; title: string; status: string }
+
 export interface RetrievalCheck {
   questions: number;
   recall: Record<string, number | null>;
@@ -1066,6 +1068,13 @@ export const api = {
     request<ActionRequest>("POST", `/projects/${projectId}/actions/${actionId}/approve`, edits),
   proposeFix: (projectId: string, source: { kind: "chat_message" | "debug_run"; id: string }) =>
     request<FixRequest>("POST", `/projects/${projectId}/fixes`, { source_kind: source.kind, source_id: source.id }),
+  /** Draft a postmortem from a verified analysis or a fix (no model call), or get the one it has. */
+  postmortemFrom: (projectId: string, source: { kind: "debug_run" | "fix"; id: string }) =>
+    request<{ id: string; title: string; status: string; new: boolean }>(
+      "POST", `/projects/${projectId}/${source.kind === "fix" ? "fixes" : "debug-runs"}/${source.id}/postmortem`),
+  postmortemLinks: (projectId: string) =>
+    request<{ debug_runs: Record<string, PostmortemLink>; fixes: Record<string, PostmortemLink> }>(
+      "GET", `/projects/${projectId}/postmortem-links`),
   /** The project's fix pull requests, newest first. */
   fixes: (projectId: string) => request<FixRequest[]>("GET", `/projects/${projectId}/actions?kind=open_pr`),
   fixStatus: (projectId: string, actionId: string) => request<FixRequest>("GET", `/projects/${projectId}/actions/${actionId}`),
