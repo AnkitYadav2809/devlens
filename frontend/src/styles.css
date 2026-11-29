@@ -4120,3 +4120,51 @@ button.recording {
     animation: none;
   }
 }
+
+/* The answer being read aloud: its button turns into a highlighted Stop with moving bars. */
+.actions button.speaking {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.sound-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 10px;
+  margin-left: 2px;
+}
+
+.sound-bars i {
+  width: 2px;
+  height: 100%;
+  background: currentColor;
+  border-radius: 1px;
+  animation: sound-bar 0.9s ease-in-out infinite;
+}
+
+.sound-bars i:nth-child(2) {
+  animation-delay: -0.3s;
+}
+
+.sound-bars i:nth-child(3) {
+  animation-delay: -0.6s;
+}
+
+@keyframes sound-bar {
+  0%,
+  100% {
+    transform: scaleY(0.3);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sound-bars i {
+    animation: none;
+  }
+}

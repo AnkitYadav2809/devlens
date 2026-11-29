@@ -213,6 +213,7 @@ function AssistantMessage({
   onRegenerate,
   canFile,
   onSpeak,
+  speaking = false,
 }: {
   projectId: string;
   message: UiMessage;
@@ -222,8 +223,10 @@ function AssistantMessage({
   onRegenerate: () => void;
   /** Members and admins can file an issue from an answer. */
   canFile: boolean;
-  /** Read the answer aloud; absent when spoken answers aren't set up. */
-  onSpeak?: (text: string) => void;
+  /** Read the answer aloud, or stop if it's being read; absent when spoken answers aren't set up. */
+  onSpeak?: () => void;
+  /** This answer is being read aloud right now. */
+  speaking?: boolean;
 }) {
   const [issues, setIssues] = useState<IssueLink[]>([]);
   const [text, typing] = useTypewriter(message.content, Boolean(message.animate));
@@ -314,8 +317,26 @@ function AssistantMessage({
               </button>
             )}
             {onSpeak && message.content && (
-              <button onClick={() => onSpeak(message.content)} aria-label="Read answer aloud">
-                <Volume2 size={14} /> Listen
+              <button
+                onClick={onSpeak}
+                className={speaking ? "speaking" : undefined}
+                aria-pressed={speaking}
+                aria-label={speaking ? "Stop reading aloud" : "Read answer aloud"}
+              >
+                {speaking ? (
+                  <>
+                    <Square size={12} /> Stop
+                    <span className="sound-bars" aria-hidden="true">
+                      <i />
+                      <i />
+                      <i />
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Volume2 size={14} /> Listen
+                  </>
+                )}
               </button>
             )}
             {canFile && message.content && !message.id.startsWith("draft-") && (
@@ -469,11 +490,13 @@ export default function ChatPanel({
         update(userId, (m) => ({ ...m, content: ev.data.content, redactions: ev.data.redactions }));
       } else if (ev.event === "token") {
         update(finalId, (m) => ({ ...m, content: m.content + ev.data.text }));
+        speech.track(finalId);
         speech.feed(ev.data.text);
       } else if (ev.event === "done") {
         speech.finish();
         const { id, citations, suggestions, elapsed_ms } = ev.data;
         update(finalId, (m) => ({ ...m, id, citations, suggestions, elapsedMs: elapsed_ms, live: false }));
+        speech.relabel(finalId, id);
         finalId = id;
       } else if (ev.event === "error") {
         speech.stop();
@@ -664,7 +687,8 @@ export default function ChatPanel({
                     onAsk={send}
                     onRegenerate={regenerate}
                     canFile={atLeast(role, "member")}
-                    onSpeak={speech.available ? speech.speak : undefined}
+                    onSpeak={speech.available ? () => speech.toggleAnswer(m.content, m.id) : undefined}
+                    speaking={speech.speakingId === m.id}
                   />
                 ),
               )}

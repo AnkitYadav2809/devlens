@@ -417,6 +417,10 @@ export function useSpokenAnswers(projectId: string) {
     }
   });
   const [speaking, setSpeaking] = useState(false);
+  // Which answer is being read, so its button can show Stop.
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+  // An answer is still streaming in: more sentences may come even when the queue runs dry.
+  const streaming = useRef(false);
   const buffer = useRef("");
   const queue = useRef<Promise<Blob | null>[]>([]);
   const playing = useRef(false);
@@ -434,6 +438,8 @@ export function useSpokenAnswers(projectId: string) {
     buffer.current = "";
     queue.current = [];
     playing.current = false;
+    streaming.current = false;
+    setSpeakingId(null);
     if (audio.current) {
       audio.current.pause();
       audio.current.src = "";
@@ -449,6 +455,7 @@ export function useSpokenAnswers(projectId: string) {
     const next = queue.current.shift();
     if (!next) {
       setSpeaking(false);
+      if (!streaming.current) setSpeakingId(null);
       return;
     }
     playing.current = true;
@@ -508,18 +515,33 @@ export function useSpokenAnswers(projectId: string) {
   const finish = useCallback(() => {
     if (activeRef.current && buffer.current.trim()) enqueue(buffer.current);
     buffer.current = "";
+    streaming.current = false;
+    if (!playing.current && !queue.current.length) setSpeakingId(null);
   }, [enqueue]);
 
-  /** Read a finished answer aloud from the start. */
-  const speak = useCallback(
-    (text: string) => {
+  /** The streaming answer being spoken is `id` (it changes once the answer is saved). */
+  const track = useCallback((id: string) => {
+    if (!activeRef.current) return;
+    streaming.current = true;
+    setSpeakingId(id);
+  }, []);
+
+  const relabel = useCallback((from: string, to: string) => {
+    setSpeakingId((current) => (current === from ? to : current));
+  }, []);
+
+  /** Read a finished answer aloud from the start; if it's the one being read, stop instead. */
+  const toggleAnswer = useCallback(
+    (text: string, id: string) => {
+      const same = speakingId === id;
       stop();
-      buffer.current = "";
-      // Bypasses the toggle: the person asked for this one.
+      if (same) return;
+      // Bypasses the speaker switch: the person asked for this one.
+      setSpeakingId(id);
       const pieces = text.match(/[^.!?\n]+(?:[.!?]+|\n|$)/g) ?? [text];
       pieces.forEach((p) => enqueue(p));
     },
-    [stop, enqueue],
+    [speakingId, stop, enqueue],
   );
 
   const toggle: ReactNode = !available ? null : (
@@ -544,5 +566,5 @@ export function useSpokenAnswers(projectId: string) {
     </button>
   );
 
-  return { toggle, feed, finish, stop, speak, speaking, available };
+  return { toggle, feed, finish, stop, toggleAnswer, track, relabel, speaking, speakingId, available };
 }
