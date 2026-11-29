@@ -6,6 +6,7 @@ the client passes through these functions first.
 import asyncio
 import hashlib
 import hmac
+import math
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -14,6 +15,8 @@ from functools import lru_cache
 from app.core.config import settings
 from app.privacy.policy import (
     CASE_SENSITIVE_ENTITIES,
+    ENTROPY_CANDIDATE,
+    ENTROPY_MIN_BITS,
     NAME_PART_MIN_LENGTH,
     NAME_STOPWORDS,
     PII_ENTITIES,
@@ -51,6 +54,42 @@ def _detect_patterns(text: str, patterns) -> list[Finding]:
         for m in pattern.regex.finditer(text):
             findings.append(Finding(pattern.name, m.start(), m.end()))
     return findings
+
+
+_HEX = re.compile(r"[0-9a-fA-F]+")
+_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+
+def _entropy(token: str) -> float:
+    counts = {c: token.count(c) for c in set(token)}
+    return -sum(n / len(token) * math.log2(n / len(token)) for n in counts.values())
+
+
+def _detect_high_entropy(text: str) -> list[Finding]:
+    """Long, random-looking tokens: letters and digits mixed, near-maximal entropy.
+
+    Hex strings (commit SHAs, SHA-256 digests) and UUIDs are identifiers people need to see,
+    and stay. So do words joined by separators (snake_case, kebab-case) and paths, whose parts
+    read as words rather than noise.
+    """
+    found = []
+    for m in ENTROPY_CANDIDATE.finditer(text):
+        token = m.group().rstrip("=")
+        if _HEX.fullmatch(token) or _UUID.fullmatch(token):
+            continue
+        if not (any(c.isdigit() for c in token) and any(c.isalpha() for c in token)):
+            continue
+        if not (any(c.islower() for c in token) and any(c.isupper() for c in token)) and len(token) < 32:
+            continue  # one-case tokens need to be longer to be convincing
+        # Words joined by separators: some_long_identifier_name, docs/Phase-0-Foundation,
+        # api/v1/voice/callback, e47a2c8f91b3_workspace_brand_setups. Random tokens rarely
+        # split into mostly alphabetic pieces of four letters or more.
+        parts = [p for p in re.split(r"[_/-]", token) if p]
+        if len(parts) >= 2 and sum(len(p) >= 4 and p.isalpha() for p in parts) * 2 >= len(parts):
+            continue
+        if _entropy(token) >= ENTROPY_MIN_BITS:
+            found.append(Finding("POSSIBLE_SECRET", m.start(), m.end()))
+    return found
 
 
 def _detect_pii(text: str) -> list[Finding]:
@@ -161,6 +200,7 @@ def sanitize(
     """
     # Order matters for overlaps: on equal spans the earlier detector's label wins.
     findings = _detect_patterns(text, SECRET_PATTERNS)
+    findings += _detect_high_entropy(text)
     names = _detect_known_names(text, known_names)
     if known_name_hashes:
         names += _detect_hashed_names(text, known_name_hashes)

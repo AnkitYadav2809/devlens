@@ -23,10 +23,32 @@ SECRET_PATTERNS: list[SecretPattern] = [
     SecretPattern("CONNECTION_STRING", re.compile(
         r"\b[a-z][a-z0-9+.-]*://[^\s:/@]+:[^\s@]+@[^\s]+", re.I)),
     SecretPattern("BEARER_TOKEN", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{16,}")),
+    SecretPattern("GOOGLE_API_KEY", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
+    SecretPattern("GITLAB_TOKEN", re.compile(r"\bgl(?:pat|ptt|dt|rt|soat|ffct|cbt|imt|agent)-[0-9A-Za-z_-]{20,}\b")),
+    SecretPattern("HUGGINGFACE_TOKEN", re.compile(r"\bhf_[A-Za-z0-9]{30,}\b")),
+    SecretPattern("NPM_TOKEN", re.compile(r"\bnpm_[A-Za-z0-9]{36}\b")),
+    SecretPattern("SENDGRID_KEY", re.compile(r"\bSG\.[A-Za-z0-9_-]{20,24}\.[A-Za-z0-9_-]{40,46}\b")),
+    SecretPattern("TELEGRAM_BOT_TOKEN", re.compile(r"\b\d{8,10}:AA[0-9A-Za-z_-]{33}\b")),
+    SecretPattern("DIGITALOCEAN_TOKEN", re.compile(r"\bdo[por]_v1_[a-f0-9]{64}\b")),
+    # Azure storage and Service Bus connection strings, and SAS signatures in URLs.
+    SecretPattern("AZURE_KEY", re.compile(
+        r"(?i)\b(?:AccountKey|SharedAccessKey|SharedAccessSignature)=[A-Za-z0-9+/%=]{16,}|(?<=[?&])sig=[A-Za-z0-9+/%=]{20,}")),
+    # Google Cloud service-account files (the private key itself is caught as PRIVATE_KEY).
+    SecretPattern("GCP_SERVICE_ACCOUNT", re.compile(r"\"private_key_id\"\s*:\s*\"[0-9a-f]{20,}\"")),
     SecretPattern("ASSIGNED_SECRET", re.compile(
-        r"(?i)\b(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token)"
-        r"\s*[:=]\s*['\"]?[^\s'\"]{6,}")),
+        r"(?i)\b(?:password|passwd|pwd|secret|client[_-]?secret|secret[_-]?key|api[_-]?key|apikey|"
+        r"access[_-]?key(?:[_-]?id)?|private[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|"
+        r"_?authtoken|passphrase)"
+        # Not code that names where the secret comes from: settings.API_KEY, os.environ[...], load_key(...).
+        r"['\"]?\s*[:=]\s*['\"]?(?![A-Za-z_][\w]*\s*[.(\[])[^\s'\";,]{6,}")),
 ]
+
+# Random-looking tokens no specific pattern knows (a webhook secret, an internal API key):
+# long, letters mixed with digits, and close to random. Commit SHAs, UUIDs, SHA-256 hex, paths
+# and identifiers are left alone; see privacy.service._detect_high_entropy.
+ENTROPY_MIN_LENGTH = 24
+ENTROPY_MIN_BITS = 4.0
+ENTROPY_CANDIDATE = re.compile(r"(?<![\w/.+-])[A-Za-z0-9+/_-]{%d,}={0,2}(?![\w/.+=-])" % ENTROPY_MIN_LENGTH)
 
 # Deterministic PII detectors, run alongside Presidio. Its phone recognizer only knows a few
 # regions and misses formats like "+91 98765 43210".

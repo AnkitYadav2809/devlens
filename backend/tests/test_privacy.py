@@ -84,3 +84,44 @@ def test_hashed_names_redact_typed_text_without_storing_names():
 def test_hashed_names_ignore_partial_words():
     hashes = set(service.name_hashes(["bob"]))
     assert sanitize("bobcat and kebob", detect_pii=False, known_name_hashes=hashes).text == "bobcat and kebob"
+
+
+import pytest as _pytest
+
+from app.privacy.service import sanitize as _sanitize
+
+
+@_pytest.mark.parametrize("text, label", [
+    ("key AIzaSyD3x9Qk2LmN8pRt5VwXyZ1aBcDeFgHiJkL", "GOOGLE_API_KEY"),
+    ("token glpat-xY9kL2mN8pQr5tVw3zAb", "GITLAB_TOKEN"),
+    ("use hf_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789", "HUGGINGFACE_TOKEN"),
+    ("NPM_TOKEN npm_a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8", "NPM_TOKEN"),
+    ("AccountName=x;AccountKey=q8Zr0Lw3Kp9Xv2Nb7Ty5Ms1Qd4Fh6Jc==;", "AZURE_KEY"),
+    ("https://acct.blob.core.windows.net/c?sv=2022&sig=q8Zr0Lw3Kp9Xv2Nb7Ty5Ms1Qd4Fh6Jc%3D", "AZURE_KEY"),
+    ('"private_key_id": "3f1c9a7b2e4d6f8a0b1c3d5e7f9a1b3c5d7e9f01"', "GCP_SERVICE_ACCOUNT"),
+    ("SG.aBcDeFgHiJkLmNoPqRsTuV.wXyZ0123456789aBcDeFgHiJkLmNoPqRsTuVwXyZ012", "SENDGRID_KEY"),
+    ("bot 123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw8", "TELEGRAM_BOT_TOKEN"),
+    ("client_secret: Zx81kqP0vLm2Nw7Rt", "ASSIGNED_SECRET"),
+    ('{"api_key": "k9Xq2Lm8Np4Rt7Vw"}', "ASSIGNED_SECRET"),
+    ("export DEPLOY_HOOK=Q7mK2vX9pL4nR8tZ3wB6yD1fH5jC0sGa", "POSSIBLE_SECRET"),
+])
+def test_more_credential_formats_are_redacted(text, label):
+    out = _sanitize(text, detect_pii=False).text
+    assert f"<{label}>" in out, out
+
+
+@_pytest.mark.parametrize("text", [
+    "deployed 3f2ddbf5a1c4e8b7d9a0123456789abcdef01234 to prod",
+    "digest e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "request 123e4567-e89b-12d3-a456-426614174000 failed",
+    "at /srv/app/services/payments/checkout_handler_v2.py line 3",
+    "see docs/BRS/Phase-0-Foundation/overview.md first",
+    "migration e47a2c8f91b3_workspace_scoped_brand_setups ran",
+    "call get_user_account_settings_from_database2 now",
+    "pod checkout-api-7d9f8b6c5-x2k4p restarted",
+    "api_key = settings.API_KEY",
+    "secret = os.environ['APP_SECRET']",
+    "credentials = service_account.Credentials.from_service_account_info(info)",
+])
+def test_identifiers_and_code_stay_readable(text):
+    assert _sanitize(text, detect_pii=False).text == text
