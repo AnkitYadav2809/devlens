@@ -28,7 +28,7 @@ from app.ai.graph import (
     verify_claims,
     verify_findings,
 )
-from app.ai.llm import json_llm
+from app.ai.llm import model_for
 from app.ai.prompts import agent_prompt
 from app.ai.usage import usage_scope
 from app.core.config import settings
@@ -38,6 +38,9 @@ from app.knowledge.retrieval import Evidence, fit_to_context
 from app.privacy.service import sanitize
 
 logger = logging.getLogger("devlens")
+
+# Choosing the next tool is a short JSON answer: a small, fast model does (OLLAMA_MODEL_PLAN).
+json_llm = model_for("plan", json=True)
 
 TOOLS = ("search", "search_code", "search_history", "read_document", "ci_status", "incidents", "past_postmortems")
 LABELS = {
@@ -230,7 +233,7 @@ async def plan(state: InvestigateState) -> InvestigateState:
     )
     try:
         with usage_scope(feature="agent_plan"):
-            reply = await asyncio.wait_for(json_llm.ainvoke(messages), timeout=settings.MODEL_TIMEOUT_SECONDS)
+            reply = await asyncio.wait_for(json_llm.ainvoke(messages), timeout=settings.MODEL_TIMEOUT_SECONDS + settings.MODEL_QUEUE_TIMEOUT_SECONDS)
         decision = parse_decision(reply.content)
     except Exception as exc:
         logger.warning("Agent planning failed: %s", "timeout" if isinstance(exc, TimeoutError) else type(exc).__name__)

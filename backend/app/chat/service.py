@@ -9,11 +9,13 @@ from collections.abc import AsyncIterator
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 
-from app.ai.llm import chat_model, llm
+from app.ai.llm import chat_model, model_for
 from app.ai.prompts import CHAT_SYSTEM_PROMPT
 from app.knowledge.retrieval import Evidence, fit_to_context, retrieve_project_evidence
 from app.privacy.service import sanitize
 
+# OLLAMA_MODEL_CHAT, e.g. a code model.
+llm = model_for("chat")
 HISTORY_MESSAGES = 6
 HISTORY_MESSAGE_CHARS = 1500
 # Fewer passages than Debug: on CPU, reading the prompt dominates the wait for the first word.

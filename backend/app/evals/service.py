@@ -56,7 +56,7 @@ async def _answer(project_id: str, project_name: str, titles: dict[str, str], qu
     )
     stream = AnswerStream(messages, model=model)
     answer = ""
-    async with asyncio.timeout(settings.MODEL_TIMEOUT_SECONDS):
+    async with asyncio.timeout(settings.MODEL_TIMEOUT_SECONDS + settings.MODEL_QUEUE_TIMEOUT_SECONDS):
         async for piece in stream:
             answer += piece
     answer = answer.strip()

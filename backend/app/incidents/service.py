@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from langchain_core.output_parsers import PydanticOutputParser
 from sqlalchemy import delete, select, update
 
-from app.ai.llm import llm
+from app.ai.llm import model_for
 from app.ai.prompts import INCIDENT_SUMMARY_PROMPT, timeline_prompt
 from app.ai.schemas import TimelineExtraction
 from app.ai.usage import usage_scope
@@ -23,6 +23,9 @@ from app.db.session import SessionLocal
 from app.privacy.service import sanitize_strings
 
 logger = logging.getLogger("devlens")
+
+# Background extraction (OLLAMA_MODEL_EXTRACT).
+llm = model_for("extract")
 
 EVENT_TYPES = {"report", "investigation", "change", "deploy", "fix", "decision", "resolution", "communication", "other"}
 MAX_CHUNKS = 120
@@ -109,7 +112,7 @@ async def generate(incident_id: str) -> None:
                 try:
                     result = await asyncio.wait_for(
                         _extract_chain.ainvoke({"title": title, "excerpt": chunk.content}),
-                        timeout=settings.MODEL_TIMEOUT_SECONDS,
+                        timeout=settings.MODEL_TIMEOUT_SECONDS + settings.MODEL_QUEUE_TIMEOUT_SECONDS,
                     )
                     found = verify_events(result.events, chunk.content)
                 except Exception as exc:
@@ -135,7 +138,7 @@ async def generate(incident_id: str) -> None:
                 try:
                     reply = await asyncio.wait_for(
                         _summary_chain.ainvoke({"title": title, "events": listing}),
-                        timeout=settings.MODEL_TIMEOUT_SECONDS,
+                        timeout=settings.MODEL_TIMEOUT_SECONDS + settings.MODEL_QUEUE_TIMEOUT_SECONDS,
                     )
                     summary = (await asyncio.to_thread(sanitize_strings, reply.content.strip()))[:2000]
                 except Exception as exc:

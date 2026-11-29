@@ -7,6 +7,7 @@ from contextlib import AsyncExitStack
 from arq import cron, func
 
 from app.ai.checkpointing import open_checkpointer
+from app.ai.gateway import background
 from app.connectors import sync as connector_sync
 from app.core import jobs
 from app.core.config import settings
@@ -35,23 +36,29 @@ async def shutdown(ctx: dict) -> None:
 
 
 async def incident_timeline(ctx: dict, incident_id: str) -> None:
-    await incidents.generate(incident_id)
+    # Background work: it waits whenever someone is waiting for an answer.
+    with background():
+        await incidents.generate(incident_id)
 
 
 async def postmortem_draft(ctx: dict, postmortem_id: str) -> None:
-    await postmortems.draft(postmortem_id)
+    with background():
+        await postmortems.draft(postmortem_id)
 
 
 async def digest(ctx: dict, digest_id: str) -> None:
-    await digests.generate(digest_id)
+    with background():
+        await digests.generate(digest_id)
 
 
 async def eval_run(ctx: dict, run_id: str, project_id: str) -> None:
-    await evals.run(run_id, project_id)
+    with background():
+        await evals.run(run_id, project_id)
 
 
 async def sync_connector(ctx: dict, connector_id: str) -> None:
-    await connector_sync.run(connector_id)
+    with background():
+        await connector_sync.run(connector_id)
 
 
 async def email(ctx: dict, to: str, subject: str, body: str, html: str | None = None) -> None:

@@ -18,7 +18,22 @@ class Settings(BaseSettings):
     # Most evidence put in one prompt, in tokens, whatever the window allows. On a CPU the model
     # reads roughly 10-25 tokens a second, so this bounds the wait; raise it with a GPU.
     EVIDENCE_TOKEN_BUDGET: int = 3000
+    # Bounds one generation, not the wait for a turn at the model (MODEL_QUEUE_TIMEOUT_SECONDS).
     MODEL_TIMEOUT_SECONDS: float = 120
+    # Model calls at once across the API and the worker; match Ollama's OLLAMA_NUM_PARALLEL.
+    # Interactive calls go before background jobs. 0 turns the shared queue off.
+    MODEL_CONCURRENCY: int = Field(default=1, ge=0, le=32)
+    MODEL_QUEUE_TIMEOUT_SECONDS: float = 600
+    # Retries when Ollama is unreachable or erroring before anything was generated.
+    MODEL_RETRIES: int = Field(default=2, ge=0, le=5)
+    # A model per kind of call; empty uses OLLAMA_MODEL. chat: project chat. analysis: debug
+    # reports. claim: checking each cause against its evidence. plan: the agent's next step.
+    # extract: timelines, digests and postmortem drafts in the background.
+    OLLAMA_MODEL_CHAT: str = ""
+    OLLAMA_MODEL_ANALYSIS: str = ""
+    OLLAMA_MODEL_CLAIM: str = ""
+    OLLAMA_MODEL_PLAN: str = ""
+    OLLAMA_MODEL_EXTRACT: str = ""
     # Tools the investigation agent may choose itself, after its opening search. Each is a
     # model call, about 15-30 s on a CPU.
     AGENT_MAX_STEPS: int = 3

@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from langchain_core.output_parsers import PydanticOutputParser
 from sqlalchemy import delete, func, select, update
 
-from app.ai.llm import embeddings, json_llm
+from app.ai.llm import embeddings, model_for
 from app.ai.prompts import postmortem_prompt
 from app.ai.schemas import PostmortemDraft
 from app.ai.usage import usage_scope
@@ -24,6 +24,9 @@ from app.knowledge.importer import chunk_text, embed_chunks
 from app.privacy.service import sanitize_strings
 
 logger = logging.getLogger("devlens")
+
+# Background extraction (OLLAMA_MODEL_EXTRACT).
+json_llm = model_for("extract", json=True)
 
 TEXT_FIELDS = ("summary", "impact", "root_cause", "resolution", "lessons")
 MAX_ACTION_ITEMS = 10
@@ -108,7 +111,7 @@ async def draft(postmortem_id: str) -> None:
                 try:
                     result = await asyncio.wait_for(
                         _draft_chain.ainvoke({"title": title, "summary": summary or "(none)", "events": lines or "(none)"}),
-                        timeout=settings.MODEL_TIMEOUT_SECONDS,
+                        timeout=settings.MODEL_TIMEOUT_SECONDS + settings.MODEL_QUEUE_TIMEOUT_SECONDS,
                     )
                     break
                 except Exception as exc:

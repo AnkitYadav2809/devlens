@@ -14,7 +14,8 @@ from langchain_core.utils.json import parse_partial_json
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 
-from app.ai.llm import llm
+from app.ai.gateway import on_wait
+from app.ai.llm import model_for
 from app.ai.prompts import claim_check_prompt, debug_prompt
 from app.ai.schemas import ClaimJudgment, DebuggingReport
 from app.ai.usage import usage_scope
@@ -32,6 +33,10 @@ MAX_RETRIEVAL_ATTEMPTS = 2
 MIN_QUOTE_CHARS = 8
 BASE_RETRIEVAL_LIMIT = 8
 
+# The analysis and the claim checks can use different models (OLLAMA_MODEL_ANALYSIS, _CLAIM).
+llm = model_for("analysis")
+claim_llm = model_for("claim")
+
 parser = PydanticOutputParser(pydantic_object=DebuggingReport)
 analysis_prompt = debug_prompt.partial(format_instructions=parser.get_format_instructions())
 # Streamed drafts are re-parsed and redacted at most this often; both cost CPU.
@@ -40,7 +45,7 @@ DRAFT_INTERVAL_SECONDS = 1.5
 claim_parser = PydanticOutputParser(pydantic_object=ClaimJudgment)
 claim_check_chain = (
     claim_check_prompt.partial(format_instructions=claim_parser.get_format_instructions())
-    | llm
+    | claim_llm
     | claim_parser
 )
 
@@ -205,10 +210,11 @@ async def analyze_issue(state: DebugState) -> DebugState:
     tokens = sum(len(e["content"]) for e in state["evidence"]) // CHARS_PER_TOKEN
     # On a CPU, reading the evidence is most of the wait, and nothing streams until it's done.
     status("analyze", "active", f"Reading about {tokens:,} tokens of evidence")
+    queued = lambda: status("analyze", "active", "Waiting for the model: it's busy with another request")  # noqa: E731
     try:
-        with usage_scope(feature="debug_analysis"):
+        with usage_scope(feature="debug_analysis"), on_wait(queued):
             report = await asyncio.wait_for(
-                _write_report(state["question"], state["evidence"]), timeout=settings.MODEL_TIMEOUT_SECONDS,
+                _write_report(state["question"], state["evidence"]), timeout=settings.MODEL_TIMEOUT_SECONDS + settings.MODEL_QUEUE_TIMEOUT_SECONDS,
             )
     except Exception as exc:
         # Timeouts and malformed output are model failures, not missing evidence.
@@ -270,7 +276,7 @@ async def _judge_claim(question: str, cause: dict, chunks: dict[tuple[str, str],
                     "claim": f"{cause['cause']}\n\n{cause['explanation']}",
                     "evidence": "\n\n".join(chunks[key] for key in sorted(cited)),
                 }),
-                timeout=settings.MODEL_TIMEOUT_SECONDS,
+                timeout=settings.MODEL_TIMEOUT_SECONDS + settings.MODEL_QUEUE_TIMEOUT_SECONDS,
             )
     except Exception as exc:
         logger.warning("Claim check failed: %s", "timeout" if isinstance(exc, TimeoutError) else type(exc).__name__)

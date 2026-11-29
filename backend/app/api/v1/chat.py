@@ -211,7 +211,7 @@ async def _answer_events(
                 stream = AnswerStream(messages)
                 yield status("read", "active")
                 writing = False
-                async with asyncio.timeout(settings.MODEL_TIMEOUT_SECONDS):
+                async with asyncio.timeout(settings.MODEL_TIMEOUT_SECONDS + settings.MODEL_QUEUE_TIMEOUT_SECONDS):
                     async for piece in stream:
                         if not writing:
                             writing = True

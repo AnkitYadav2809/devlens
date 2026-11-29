@@ -15,7 +15,7 @@ from langchain_core.output_parsers import PydanticOutputParser
 from sqlalchemy import and_, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 
-from app.ai.llm import llm
+from app.ai.llm import model_for
 from app.ai.prompts import digest_prompt
 from app.ai.schemas import DigestExtraction
 from app.ai.usage import usage_scope
@@ -43,6 +43,9 @@ from app.knowledge.retrieval import fit_to_context
 from app.privacy.service import sanitize_strings
 
 logger = logging.getLogger("devlens")
+
+# Background extraction (OLLAMA_MODEL_EXTRACT).
+llm = model_for("extract")
 
 SECTIONS = ("issues", "decisions", "open_questions")
 MAX_SOURCES = 20
@@ -158,7 +161,7 @@ async def build_content(project_id: str, start: date, end: date, tz: ZoneInfo, u
             with usage_scope(project_id=project_id, user_id=user_id, feature="digest"):
                 extraction = await asyncio.wait_for(
                     _chain.ainvoke({"project_name": project_name, "sources": numbered}),
-                    timeout=settings.MODEL_TIMEOUT_SECONDS,
+                    timeout=settings.MODEL_TIMEOUT_SECONDS + settings.MODEL_QUEUE_TIMEOUT_SECONDS,
                 )
             highlights = await asyncio.to_thread(sanitize_strings, verify_highlights(extraction, sources))
         except Exception as exc:
