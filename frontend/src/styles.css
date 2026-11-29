@@ -4290,3 +4290,118 @@ button.recording {
     transition: none;
   }
 }
+
+/* ---------- Fix pull requests ---------- */
+
+.fix-dialog {
+  max-height: 72vh;
+  overflow-y: auto;
+}
+
+.diff {
+  margin: 0;
+  max-height: 340px;
+  overflow: auto;
+  padding: 0.6rem 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font: 0.78rem/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.diff span {
+  display: block;
+  padding: 0 0.8rem;
+  white-space: pre;
+}
+
+.diff .add {
+  background: color-mix(in srgb, #16a34a 14%, transparent);
+}
+
+.diff .del {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+}
+
+.diff .hunk {
+  color: var(--accent);
+}
+
+.diff .file {
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.fix-timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.9rem;
+}
+
+.fix-step {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  gap: 0.6rem;
+  align-items: start;
+}
+
+.fix-step > svg {
+  margin-top: 2px;
+}
+
+.fix-step strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.9rem;
+}
+
+.fix-step.done > svg {
+  color: var(--accent);
+}
+
+.fix-step.failed > svg {
+  color: var(--danger);
+}
+
+.fix-step.todo {
+  color: var(--text-3);
+}
+
+.fix-runs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.2rem;
+  font-size: 0.85rem;
+}
+
+.fix-failure summary {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  cursor: pointer;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--danger);
+}
+
+.fix-ext {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  font-weight: 400;
+}
+
+/* The decision stays in view however long the diff is. */
+.fix-dialog > .row.spread:last-child {
+  position: sticky;
+  bottom: 0;
+  padding: 0.6rem 0 0.1rem;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}

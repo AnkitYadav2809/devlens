@@ -751,6 +751,43 @@ export interface SystemStatus {
   };
 }
 
+/** Where a fix pull request has got to (result.stage), as followed by the worker. */
+export type FixStage =
+  | "checks" | "checks_passed" | "checks_failed" | "no_checks" | "merge_blocked"
+  | "merged" | "merged_no_runs" | "deployed" | "deploy_failed" | "closed" | "timed_out" | "stopped";
+
+export interface FixRun { workflow: string; state: string; url: string; event?: string }
+export interface FixFailure { workflow: string; workflow_file?: string; job?: string; step?: string; url?: string; tail: string }
+
+export interface FixRequest {
+  action_id: string;
+  kind: "open_pr";
+  /** drafting → pending (review) → approved → done (PR opened; see result.stage), or rejected / failed. */
+  status: "drafting" | "pending" | "approved" | "done" | "rejected" | "failed" | "expired";
+  payload: {
+    target: { name: string; where: string };
+    title?: string;
+    summary?: string;
+    diff?: string;
+    note?: string | null;
+    base_branch?: string;
+    files?: { path: string }[];
+  };
+  result: {
+    reason?: string;
+    detail?: string;
+    stage?: FixStage;
+    pr_number?: number;
+    pr_url?: string;
+    branch?: string;
+    auto_merge?: boolean;
+    runs?: FixRun[];
+    deploy_runs?: FixRun[];
+    failures?: FixFailure[];
+    merged_by?: string;
+  } | null;
+}
+
 export interface ActionRequest {
   action_id: string;
   run_id: string;
@@ -1021,6 +1058,11 @@ export const api = {
     streamEvents<DebugEvent>(`/projects/${projectId}/debug/stream`, { question, mode, propose_issue: proposeIssue }, signal),
   approveAction: (projectId: string, actionId: string, edits: { title?: string; body?: string; jira_project?: string }) =>
     request<ActionRequest>("POST", `/projects/${projectId}/actions/${actionId}/approve`, edits),
+  proposeFix: (projectId: string, source: { kind: "chat_message" | "debug_run"; id: string }) =>
+    request<FixRequest>("POST", `/projects/${projectId}/fixes`, { source_kind: source.kind, source_id: source.id }),
+  fixStatus: (projectId: string, actionId: string) => request<FixRequest>("GET", `/projects/${projectId}/actions/${actionId}`),
+  approveFix: (projectId: string, actionId: string, edits: { title?: string; auto_merge: boolean }) =>
+    request<FixRequest>("POST", `/projects/${projectId}/actions/${actionId}/approve`, edits),
   rejectAction: (projectId: string, actionId: string) =>
     request<ActionRequest>("POST", `/projects/${projectId}/actions/${actionId}/reject`),
 

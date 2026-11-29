@@ -19,6 +19,7 @@ from app.core.telemetry import setup_logging, setup_tracing
 from app.debugging import runner
 from app.db.session import engine
 from app.digests import service as digests
+from app.fixes import service as fixes
 from app.evals import service as evals
 from app.incidents import service as incidents
 from app.postmortems import service as postmortems
@@ -85,6 +86,19 @@ async def email(ctx: dict, to: str, subject: str, body: str, html: str | None = 
     await send_email(to, subject, body, html)
 
 
+async def fix_draft(ctx: dict, action_id: str) -> None:
+    # Someone is waiting for the draft: interactive priority at the model.
+    await fixes.draft(action_id)
+
+
+async def fix_open_pr(ctx: dict, action_id: str) -> None:
+    await fixes.open_pr(action_id)
+
+
+async def fix_watch(ctx: dict) -> None:
+    await fixes.watch()
+
+
 async def retention(ctx: dict) -> None:
     await run_retention(ctx["checkpointer"])
 
@@ -99,6 +113,8 @@ class WorkerSettings:
         # Retried if the worker stops mid-run; the graph resumes from its checkpoint.
         func(debug_run, timeout=HOUR, max_tries=3),
         func(debug_resume, timeout=HOUR, max_tries=3),
+        func(fix_draft, timeout=HOUR, max_tries=2),
+        func(fix_open_pr, timeout=600, max_tries=1),
         func(incident_timeline, timeout=2 * HOUR),
         func(postmortem_draft, timeout=HOUR),
         func(digest, timeout=HOUR),
@@ -110,6 +126,8 @@ class WorkerSettings:
     cron_jobs = [
         cron(retention, minute=0, run_at_startup=True),
         cron(sync_due_connectors, minute=set(range(0, 60, 15))),
+        # Fix pull requests: checks, merge, deploy.
+        cron(fix_watch, minute=set(range(60)), run_at_startup=True, timeout=300),
     ]
     on_startup = startup
     on_shutdown = shutdown

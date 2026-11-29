@@ -546,8 +546,9 @@ class ActionRequest(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
-    run_id: Mapped[str] = mapped_column(ForeignKey("debug_runs.id", ondelete="CASCADE"), index=True)
-    kind: Mapped[str] = mapped_column(String(32))  # create_issue
+    # The run that proposed it; none for a fix proposed from a chat answer.
+    run_id: Mapped[str | None] = mapped_column(ForeignKey("debug_runs.id", ondelete="CASCADE"), index=True, nullable=True)
+    kind: Mapped[str] = mapped_column(String(32))  # create_issue | open_pr
     # pending | approved | rejected | done | failed | expired
     status: Mapped[str] = mapped_column(String(16))
     payload: Mapped[dict] = mapped_column(JSONB)

@@ -157,6 +157,30 @@ duplicates refused, audited); rejecting resumes it without filing. The decision 
 (two people clicking at once can't both win), and requests not decided within
 `CHECKPOINT_RETENTION_HOURS` (24) expire. Enforced by the graph and the API, not by the UI.
 
+## Fixes as pull requests
+
+**Propose fix (PR)** on a Chat answer or a verified Debug report (members) drafts the smallest code
+change for the files the answer cites or names, in the connected GitHub repository, and follows it
+all the way:
+
+1. **Draft** (worker, a few minutes on a local model). The model sees only redacted files. Its
+   change must be exact search/replace edits: each must match the real file exactly once, can't
+   touch anything that was redacted, can't write a placeholder or anything secret-shaped, and the
+   file must still parse (Python, JSON, YAML, TOML). If the real fix isn't a code change (a missing
+   secret, variable or server), it says so instead of proposing one.
+2. **Review**: the diff, an editable title, and *Merge automatically when every check passes*
+   (off by default). Nothing is written to GitHub before **Approve and open pull request**.
+3. **Pull request** on a new branch `devlens/fix-…` (never a push to an existing branch).
+4. **Checks**: DevLens follows the workflow runs on the PR. Failed: not merged, with the failed
+   step's log. All passed: with auto-merge on, it squash-merges *only the commit that passed*;
+   otherwise it waits for someone to merge on GitHub. No checks ran: it never auto-merges.
+5. **Deploy**: after the merge it follows the runs on the merge commit and reports success, or
+   the failure with its log. Failed logs also become knowledge for the next question.
+
+Needs the GitHub App (or token) to have **Contents: Read and write**, **Pull requests: Read and
+write** and **Actions: Read**. Branch protection and required reviews on GitHub still apply:
+if they block the merge, DevLens says so.
+
 ## CI/CD status
 
 For each connected GitHub repository, **Overview** shows a *Deployments & CI* card and the

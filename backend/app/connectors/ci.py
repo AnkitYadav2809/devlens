@@ -331,3 +331,24 @@ async def failure_log_items(gh: Http, repo: str, seen: list[str]) -> tuple[list[
     except ConnectorError:
         pass  # no Actions access: the rest of the sync goes on
     return items, read[-REMEMBERED_LOGS:]
+
+
+async def failure_excerpts(gh: Http, repo: str, runs: list[dict], *, max_lines: int = 40) -> list[dict]:
+    """For failed runs: each failed job's error in brief (redacted later by the caller)."""
+    out = []
+    for run in [r for r in runs if run_state(r) == "failure"][:MAX_FAILED_RUNS]:
+        attempt = run.get("run_attempt") or 1
+        try:
+            jobs = (await gh.json(f"/repos/{repo}/actions/runs/{run['id']}/attempts/{attempt}/jobs",
+                                  params={"per_page": 100})).get("jobs", [])
+            for job in [j for j in jobs if j.get("conclusion") in FAILED][:MAX_FAILED_JOBS_PER_RUN]:
+                log = (await gh.get(f"/repos/{repo}/actions/jobs/{job['id']}/logs")).text
+                out.append({
+                    "workflow": run.get("name") or "workflow", "workflow_file": run.get("path"),
+                    "job": job.get("name"), "step": _failed_step(job), "url": job.get("html_url") or run.get("html_url"),
+                    "tail": failure_tail(clean_log(log), max_lines=max_lines, max_chars=4000),
+                })
+        except ConnectorError:
+            out.append({"workflow": run.get("name") or "workflow", "url": run.get("html_url"),
+                        "tail": "(the log couldn't be read)"})
+    return out

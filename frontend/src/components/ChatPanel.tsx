@@ -25,6 +25,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { api, atLeast, type ChatEvent, type ChatMessage, type ChatStep, type Citation, type IssueLink, type Role } from "../api";
 import { useScreenshotAttach } from "./ScreenshotAttach";
 import { useSpokenAnswers, useVoiceInput } from "./Voice";
+import { FixButton } from "./FixPullRequest";
 import { IssueButton } from "./Issues";
 import { useAuth } from "../auth";
 import FeedbackButtons from "./FeedbackButtons";
@@ -338,6 +339,9 @@ function AssistantMessage({
                   </>
                 )}
               </button>
+            )}
+            {canFile && message.content && !message.id.startsWith("draft-") && (
+              <FixButton projectId={projectId} source={{ kind: "chat_message", id: message.id }} />
             )}
             {canFile && message.content && !message.id.startsWith("draft-") && (
               <IssueButton
