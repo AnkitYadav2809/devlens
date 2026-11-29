@@ -4187,3 +4187,106 @@ button.recording {
 .badge.status-awaiting_approval {
   background: color-mix(in srgb, var(--highlight) 40%, transparent);
 }
+
+/* ---------- An on/off option with an explanation (Debug: draft an issue when done) ---------- */
+
+.option-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font-weight: 400;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.option-toggle:hover:not(.unavailable) {
+  border-color: var(--border-strong);
+}
+
+.option-toggle.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.option-toggle.unavailable {
+  cursor: default;
+  opacity: 0.85;
+}
+
+/* The real checkbox stays for keyboards and screen readers; the switch is its picture. */
+.option-toggle input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+
+.option-switch {
+  flex: none;
+  position: relative;
+  width: 34px;
+  height: 20px;
+  margin-top: 1px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  transition: background 0.15s;
+}
+
+.option-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  transition: transform 0.15s;
+}
+
+.option-toggle input:checked + .option-switch {
+  background: var(--accent);
+}
+
+.option-toggle input:checked + .option-switch::after {
+  transform: translateX(14px);
+}
+
+.option-toggle input:focus-visible + .option-switch {
+  box-shadow: 0 0 0 3px var(--accent-soft), 0 0 0 1px var(--accent);
+}
+
+.option-toggle input:disabled + .option-switch {
+  opacity: 0.5;
+}
+
+.option-text {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.option-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-weight: 600;
+  font-size: 0.875rem;
+}
+
+.option-text .hint {
+  margin: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .option-switch,
+  .option-switch::after {
+    transition: none;
+  }
+}

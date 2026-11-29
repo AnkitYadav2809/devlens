@@ -1,4 +1,4 @@
-import { Bot, CheckCircle2, Circle, History, Loader2, PenLine, Search, Zap } from "lucide-react";
+import { Bot, CheckCircle2, Circle, History, Loader2, PenLine, Search, ShieldCheck, Zap } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
@@ -155,6 +155,8 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
   // Investigate: propose filing the report as an issue when done, for a person to approve.
   const [proposeIssue, setProposeIssue] = useState(false);
   const [approval, setApproval] = useState<ActionRequest | null>(null);
+  // Where an issue could be filed; null until known. Without any, the option is unavailable.
+  const [issueTargets, setIssueTargets] = useState<number | null>(null);
   const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   // The run on screen, kept for this tab so a reload picks it up again.
@@ -194,6 +196,11 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
   }, [projectId]);
 
   // Leaving the page stops listening; the analysis itself finishes on the server.
+  useEffect(() => {
+    if (mode !== "investigate" || issueTargets !== null || !atLeast(role, "member")) return;
+    api.issueTargets(projectId).then((t) => setIssueTargets(t.length), () => setIssueTargets(null));
+  }, [mode, projectId, role, issueTargets]);
+
   useEffect(() => () => abort.current?.abort(), []);
 
   // Pick up a run already going: one opened from Debug history (?run=), or the one this tab was
@@ -224,7 +231,7 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
     if (!question.trim()) return;
     if (question.trim().length >= 10)
       api.findFix(projectId, question.trim()).then(setSeenBefore, () => setSeenBefore(null));
-    await follow((signal) => api.debugStream(projectId, question, signal, mode, mode === "investigate" && proposeIssue), mode);
+    await follow((signal) => api.debugStream(projectId, question, signal, mode, mode === "investigate" && proposeIssue && issueTargets !== 0), mode);
   }
 
   /** Show a run's progress: a new one, or one already going (after a reload, or from history). */
@@ -368,19 +375,34 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
             ))}
           </div>
           <p className="hint">{MODES.find((m) => m.key === mode)!.hint}</p>
-          {mode === "investigate" && atLeast(role, "member") && (
-            <label className="row check" style={{ gap: "0.5rem", fontWeight: 400 }}>
-              <input
-                type="checkbox"
-                checked={proposeIssue}
-                disabled={busy}
-                onChange={(e) => setProposeIssue(e.target.checked)}
-                style={{ width: "auto" }}
-              />
-              When done, draft a GitHub or Jira issue from the report for my approval (nothing is filed without it)
-            </label>
-          )}
+
         </div>
+        {mode === "investigate" && atLeast(role, "member") && (
+          <label className={`option-toggle ${proposeIssue ? "on" : ""} ${issueTargets === 0 ? "unavailable" : ""}`}>
+            <input
+              type="checkbox"
+              role="switch"
+              checked={proposeIssue && issueTargets !== 0}
+              disabled={busy || issueTargets === 0}
+              onChange={(e) => setProposeIssue(e.target.checked)}
+            />
+            <span className="option-switch" aria-hidden="true" />
+            <span className="option-text">
+              <span className="option-title">
+                <ShieldCheck size={15} /> Draft an issue when done
+              </span>
+              <span className="hint">
+                {issueTargets === 0 ? (
+                  <>
+                    Needs a GitHub repository or Jira site: <Link to="../connectors">connect one</Link>.
+                  </>
+                ) : (
+                  "If the report is verified, the agent drafts a GitHub or Jira issue and waits. Nothing is filed until a member approves it."
+                )}
+              </span>
+            </span>
+          </label>
+        )}
         <div className="row spread">
           <p className="hint">Secrets and personal data are redacted before your question reaches the model.</p>
           <div className="row" style={{ gap: "0.5rem" }}>
