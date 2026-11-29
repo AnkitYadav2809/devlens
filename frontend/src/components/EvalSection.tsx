@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronRight, FlaskConical, Loader2, Play, Plus, Trash2, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, FlaskConical, Loader2, Play, Plus, Search, Trash2, X } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 
 import {
@@ -8,10 +8,73 @@ import {
   type EvalResult,
   type EvalRun,
   type InsightProject,
+  type RetrievalCheck,
 } from "../api";
 import { fmtCompact, fmtMs, fmtPct } from "./charts";
 import Redacted from "./Redacted";
 import { Alert } from "./ui";
+
+/** Search quality without the model: is each question's expected document found, and how high? */
+function RetrievalPanel({ projectId, withDocument }: { projectId: string; withDocument: number }) {
+  const [report, setReport] = useState<RetrievalCheck | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const check = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setReport(await api.retrievalCheck(projectId));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="stack">
+      <div className="row spread">
+        <div>
+          <h3 style={{ margin: 0 }}>Search quality</h3>
+          <p className="hint">
+            For questions with an expected document: is it found, and how high? Seconds, no model. Run it before and
+            after changing anything about search.
+          </p>
+        </div>
+        <button className="secondary" onClick={check} disabled={busy || withDocument === 0}>
+          {busy ? <Loader2 size={15} className="spin" /> : <Search size={15} />} Check search
+        </button>
+      </div>
+      {withDocument === 0 && <p className="hint">Give some questions an expected document to measure search.</p>}
+      {error && <Alert kind="error">{error}</Alert>}
+      {report && report.questions > 0 && (
+        <>
+          <div className="findings">
+            {Object.entries(report.recall).map(([k, v]) => (
+              <span key={k} className="badge" title={`Share of questions whose document is in the top ${k.slice(1)}`}>
+                found in top {k.slice(1)}: <b>{v === null ? "–" : fmtPct(v)}</b>
+              </span>
+            ))}
+            <span className="badge" title="Mean reciprocal rank: 1 if always first, 0.5 if always second">
+              MRR <b>{report.mrr ?? "–"}</b>
+            </span>
+          </div>
+          <ul className="list">
+            {report.results.map((r) => (
+              <li key={r.question_id} className="row">
+                <span className={`badge ${r.rank === null ? "warn" : r.rank <= 3 ? "ok" : ""}`}>
+                  {r.rank === null ? `not in top ${report.depth}` : `#${r.rank}`}
+                </span>
+                <span className="grow">
+                  <Redacted text={r.question} />
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
 
 function RunResults({ projectId, run }: { projectId: string; run: EvalRun }) {
   const [results, setResults] = useState<EvalResult[] | null>(null);
@@ -205,6 +268,8 @@ export default function EvalSection({ projects }: { projects: InsightProject[] }
             </form>
           )}
         </div>
+
+        <RetrievalPanel projectId={projectId} withDocument={questions.filter((q) => q.expected_document_id).length} />
 
         <div className="stack">
           <div className="row spread">

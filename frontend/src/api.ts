@@ -744,6 +744,14 @@ export interface SystemStatus {
   };
 }
 
+export interface RetrievalCheck {
+  questions: number;
+  recall: Record<string, number | null>;
+  mrr: number | null;
+  depth: number;
+  results: { question_id: string; question: string; expected_document_id: string; rank: number | null }[];
+}
+
 /** A screenshot read by OCR and redacted. Nothing about it is stored on the server. */
 export interface ScreenshotText {
   text: string;
@@ -937,6 +945,8 @@ export const api = {
   evalRuns: (projectId: string) => request<EvalRun[]>("GET", `/projects/${projectId}/eval/runs`),
   startEvalRun: (projectId: string, model: string) =>
     request<EvalRun>("POST", `/projects/${projectId}/eval/runs`, { model }),
+  /** Where search ranks each question's expected document (recall@k, MRR); no model call. */
+  retrievalCheck: (projectId: string) => request<RetrievalCheck>("GET", `/projects/${projectId}/eval/retrieval`),
   evalRun: (projectId: string, runId: string) =>
     request<EvalRun & { results: EvalResult[] }>("GET", `/projects/${projectId}/eval/runs/${runId}`),
 

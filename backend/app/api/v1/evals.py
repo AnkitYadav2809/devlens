@@ -12,6 +12,7 @@ from app.db.models import AuditEvent, Document, EvalQuestion, EvalResult, EvalRu
 from app.db.session import SessionLocal
 from app.evals import service
 from app.privacy.project import sanitize_project_text
+from app.evals import retrieval
 from app.projects.service import require_project_access
 
 router = APIRouter(prefix="/projects", tags=["evals"])
@@ -173,3 +174,11 @@ async def get_run(project_id: str, run_id: str, user: CurrentUser = Depends(get_
             **_run_out(run).model_dump(),
             results=[ResultOut(**{f: getattr(r, f) for f in ResultOut.model_fields}) for r in results],
         )
+
+
+@router.get("/{project_id}/eval/retrieval")
+async def retrieval_check(project_id: str, user: CurrentUser = Depends(get_current_user)) -> dict:
+    """Where search ranks each question's expected document: recall@k and MRR, no model call."""
+    await require_project_access(user_id=user.id, project_id=project_id)
+    await check_rate_limit(f"eval-retrieval:{user.id}")
+    return await retrieval.evaluate(project_id)
