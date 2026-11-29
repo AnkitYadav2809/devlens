@@ -8,7 +8,7 @@ from redis.exceptions import RedisError
 from app.auth.dependencies import CurrentUser, get_current_user
 from app.core import jobs
 from app.core.config import settings
-from app.media import ocr
+from app.media import ocr, stt, tts
 
 logger = logging.getLogger("devlens")
 
@@ -57,6 +57,9 @@ async def system_status(user: CurrentUser = Depends(get_current_user)) -> dict:
         "worker": worker,
         # Screenshots can be attached to questions only when the OCR engine is installed.
         "ocr": ocr.available(),
+        # Voice input (speech to text) and spoken answers (text to speech).
+        "stt": stt.available(),
+        "tts": tts.available(),
         "model": {
             "name": settings.OLLAMA_MODEL,
             "remote": is_remote_model(settings.OLLAMA_MODEL),

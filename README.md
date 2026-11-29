@@ -191,6 +191,38 @@ typed. Nothing about the image is stored; an audit event records only the counts
   works offline): `pip install rapidocr_onnxruntime`. Without it the attach button is hidden and
   the endpoint answers 503.
 
+## Voice
+
+**Ask by voice** (Debug and Chat): click the microphone, speak, click again. The recording is
+transcribed on this server, redacted, and put in the text box for you to check and edit: it's
+never sent by itself, and the recording is never stored (an audit event records only the
+redaction counts and length). **Spoken answers** (the speaker button in Chat, remembered per
+browser): each redacted sentence of the answer is spoken as soon as it's written, with the next
+one prepared while the current one plays. **Listen** on any answer reads it from the start.
+Stop, sending a new question, or starting to talk interrupts it at once.
+
+- **Speech to text**: faster-whisper (`STT_MODEL`, default `small`, int8 on the CPU), with voice
+  activity detection so silence isn't turned into invented words. `STT_LANGUAGE=en` keeps
+  transcripts in the language the Privacy Gateway's name detector reads. The model downloads
+  once on first use (about 500 MB for `small`; `base` is faster and less accurate).
+- **Decoding** (WebM/Opus from Chrome and Firefox, MP4 from Safari) runs in a separate process
+  limited in time and memory; recordings over `AUDIO_MAX_SECONDS` (120) are refused.
+- **Text to speech**: Piper. Only redacted text is spoken, and the speech endpoint redacts it
+  once more; placeholders are read as "a redacted name", "a redacted value"; code blocks,
+  links and citation markers aren't read out.
+- **Setup**: `pip install faster-whisper piper-tts`, then download a Piper voice and point
+  `PIPER_VOICE` at it, e.g.
+
+  ```bash
+  mkdir -p backend/models/piper && cd backend/models/piper
+  curl -LO https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx
+  curl -LO https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json
+  # .env: PIPER_VOICE=models/piper/en_US-lessac-medium.onnx
+  ```
+
+  Each button appears only once its part is set up. Browsers allow the microphone only on
+  `https://` or `localhost`.
+
 ## Weekly digests
 
 Every `DIGEST_WEEKDAY` from `DIGEST_HOUR` in `DIGEST_TIMEZONE`, each project gets a digest for

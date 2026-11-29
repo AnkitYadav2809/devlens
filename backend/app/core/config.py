@@ -53,6 +53,24 @@ class Settings(BaseSettings):
     OCR_THREADS: int = Field(default=4, ge=1, le=32)
     # Lines read with less confidence are left out of the text and painted over in the preview.
     OCR_MIN_SCORE: float = Field(default=0.5, ge=0, le=1)
+
+    # Voice (app/media/). Recordings are decoded in a limited child process and never stored.
+    AUDIO_MAX_BYTES: int = Field(default=10_000_000, le=50_000_000)
+    AUDIO_MAX_SECONDS: int = Field(default=120, ge=5, le=600)
+    # faster-whisper model: tiny, base, small, medium, large-v3, distil-large-v3, or a local
+    # folder. Downloaded once on first use into STT_MODEL_DIR (empty: the Hugging Face cache).
+    STT_MODEL: str = "small"
+    STT_MODEL_DIR: str = ""
+    # "en" keeps transcripts in the language the Privacy Gateway's name detector reads; empty
+    # lets Whisper detect it.
+    STT_LANGUAGE: str = "en"
+    STT_THREADS: int = Field(default=4, ge=1, le=32)
+    # 1 is greedy decoding: much faster on a CPU, slightly less accurate than 5.
+    STT_BEAM_SIZE: int = Field(default=1, ge=1, le=10)
+    # Piper voice model (.onnx, with its .onnx.json next to it). Empty turns spoken answers off.
+    PIPER_VOICE: str = ""
+    # Most characters spoken per request; the app sends one sentence at a time.
+    TTS_MAX_CHARS: int = Field(default=600, ge=50, le=5000)
     CHECKPOINT_RETENTION_HOURS: int = 24
 
     # Links in emails point here.

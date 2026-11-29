@@ -4025,3 +4025,40 @@ textarea.issue-body {
     max-width: 100%;
   }
 }
+
+/* ---------- Voice ---------- */
+
+button.recording {
+  background: var(--danger, #c62828);
+  border-color: var(--danger, #c62828);
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}
+
+.voice-status {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  text-align: left;
+  margin: 0 0 0.5rem;
+}
+
+.rec-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger, #c62828);
+  animation: rec-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes rec-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rec-dot {
+    animation: none;
+  }
+}

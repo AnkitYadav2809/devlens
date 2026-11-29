@@ -18,6 +18,7 @@ import { MatchList } from "./PostmortemsPanel";
 import Redacted from "./Redacted";
 import Report from "./Report";
 import { useScreenshotAttach } from "./ScreenshotAttach";
+import { useVoiceInput } from "./Voice";
 import { Alert } from "./ui";
 
 const LONG_QUESTION_CHARS = 1500;
@@ -151,6 +152,9 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
     (text) => setQuestion((q) => (q.trim() ? `${q.trimEnd()}\n\n${text}` : text)),
     busy,
   );
+  const voice = useVoiceInput(projectId, (text) => setQuestion((q) => (q.trim() ? `${q.trimEnd()} ${text}` : text)), {
+    disabled: busy,
+  });
 
   useEffect(() => {
     api.listDocuments(projectId).then(setDocuments, () => setDocuments([]));
@@ -243,6 +247,7 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
           />
         </label>
         {screenshot.review}
+        {voice.status}
         {question.length > LONG_QUESTION_CHARS && (
           <Alert kind="notice">
             Long questions crowd out evidence and are slow on local models. Keep the question short and import logs or
@@ -277,6 +282,7 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
           <p className="hint">Secrets and personal data are redacted before your question reaches the model.</p>
           <div className="row" style={{ gap: "0.5rem" }}>
             {screenshot.button}
+            {voice.button}
             <button type="submit" disabled={busy || !question.trim()}>
               {busy ? <Loader2 size={16} className="spin" /> : mode === "investigate" ? <Bot size={16} /> : <Search size={16} />}
               {busy ? (runMode === "investigate" ? "Investigating…" : "Analyzing…") : mode === "investigate" ? "Investigate" : "Analyze"}

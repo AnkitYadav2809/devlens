@@ -731,6 +731,9 @@ export interface SystemStatus {
   worker: boolean;
   /** Screenshots can be read only when the server's OCR engine is installed. */
   ocr?: boolean;
+  /** Voice input (speech to text) and spoken answers (text to speech). */
+  stt?: boolean;
+  tts?: boolean;
   model: {
     name: string;
     remote: boolean;
@@ -759,6 +762,14 @@ export interface ScreenshotText {
   height: number;
   lines: number;
   unreadable: number;
+}
+
+/** Speech transcribed and redacted. The recording isn't stored. */
+export interface Transcript {
+  text: string;
+  findings: Record<string, number>;
+  language: string | null;
+  duration_seconds: number;
 }
 
 // EventSource can't POST or send an Authorization header, so read the SSE stream by hand.
@@ -954,6 +965,17 @@ export const api = {
     const form = new FormData();
     form.append("file", file);
     return request<ScreenshotText>("POST", `/projects/${projectId}/media/ocr`, form);
+  },
+
+  transcribe: (projectId: string, recording: Blob, filename: string) => {
+    const form = new FormData();
+    form.append("file", recording, filename);
+    return request<Transcript>("POST", `/projects/${projectId}/media/transcribe`, form);
+  },
+  /** WAV audio of a piece of an answer, or null when there's nothing worth saying. */
+  speech: async (projectId: string, text: string, signal?: AbortSignal): Promise<Blob | null> => {
+    const res = await send("POST", `/projects/${projectId}/speech`, { text }, signal);
+    return res.status === 204 ? null : res.blob();
   },
 
   debugStream: (projectId: string, question: string, signal?: AbortSignal, mode: DebugMode = "quick") =>

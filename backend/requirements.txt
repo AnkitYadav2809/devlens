@@ -26,6 +26,9 @@ python-pptx
 pillow
 # OCR for screenshots: PaddleOCR models on ONNX Runtime, bundled, CPU-only.
 rapidocr_onnxruntime
+# Voice: speech to text (Whisper on CTranslate2; brings PyAV for decoding) and text to speech.
+faster-whisper
+piper-tts
 langgraph
 langgraph-checkpoint-postgres
 presidio-analyzer

@@ -9,3 +9,6 @@ dist/
 
 # Large binaries
 *.deb
+
+# Local speech models (Piper voices, Whisper downloads)
+backend/models/

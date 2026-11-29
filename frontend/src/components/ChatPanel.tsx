@@ -17,12 +17,14 @@ import {
   Square,
   Trash2,
   Users,
+  Volume2,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
 import { api, atLeast, type ChatEvent, type ChatMessage, type ChatStep, type Citation, type IssueLink, type Role } from "../api";
 import { useScreenshotAttach } from "./ScreenshotAttach";
+import { useSpokenAnswers, useVoiceInput } from "./Voice";
 import { IssueButton } from "./Issues";
 import { useAuth } from "../auth";
 import FeedbackButtons from "./FeedbackButtons";
@@ -210,6 +212,7 @@ function AssistantMessage({
   onAsk,
   onRegenerate,
   canFile,
+  onSpeak,
 }: {
   projectId: string;
   message: UiMessage;
@@ -219,6 +222,8 @@ function AssistantMessage({
   onRegenerate: () => void;
   /** Members and admins can file an issue from an answer. */
   canFile: boolean;
+  /** Read the answer aloud; absent when spoken answers aren't set up. */
+  onSpeak?: (text: string) => void;
 }) {
   const [issues, setIssues] = useState<IssueLink[]>([]);
   const [text, typing] = useTypewriter(message.content, Boolean(message.animate));
@@ -308,6 +313,11 @@ function AssistantMessage({
                 {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? "Copied" : "Copy"}
               </button>
             )}
+            {onSpeak && message.content && (
+              <button onClick={() => onSpeak(message.content)} aria-label="Read answer aloud">
+                <Volume2 size={14} /> Listen
+              </button>
+            )}
             {canFile && message.content && !message.id.startsWith("draft-") && (
               <IssueButton
                 projectId={projectId}
@@ -394,6 +404,24 @@ export default function ChatPanel({
     textarea.current?.focus();
   });
   const [busy, setBusy] = useState(false);
+  // Spoken answers: each redacted sentence is spoken as it arrives.
+  const speech = useSpokenAnswers(projectId);
+  // Voice input: the transcript goes into the text box to check and edit; nothing is sent by itself.
+  const voice = useVoiceInput(
+    projectId,
+    (text) => {
+      setInput((q) => (q.trim() ? `${q.trimEnd()} ${text}` : text));
+      requestAnimationFrame(() => {
+        const el = textarea.current;
+        if (!el) return;
+        el.focus();
+        el.style.height = "auto";
+        el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+      });
+    },
+    // Starting to talk interrupts whatever is being said.
+    { disabled: busy, onStart: speech.stop },
+  );
   const [error, setError] = useState<string | null>(null);
   const [listOpen, setListOpen] = useState(false);
   // Set when this tab just created the conversation, so loading it doesn't wipe the live stream.
@@ -440,11 +468,14 @@ export default function ChatPanel({
         update(userId, (m) => ({ ...m, content: ev.data.content, redactions: ev.data.redactions }));
       } else if (ev.event === "token") {
         update(finalId, (m) => ({ ...m, content: m.content + ev.data.text }));
+        speech.feed(ev.data.text);
       } else if (ev.event === "done") {
+        speech.finish();
         const { id, citations, suggestions, elapsed_ms } = ev.data;
         update(finalId, (m) => ({ ...m, id, citations, suggestions, elapsedMs: elapsed_ms, live: false }));
         finalId = id;
       } else if (ev.event === "error") {
+        speech.stop();
         setError(ev.data.detail);
         setMessages((ms) => ms.filter((m) => m.id !== finalId));
       }
@@ -454,6 +485,8 @@ export default function ChatPanel({
   async function run(start: (signal: AbortSignal) => Promise<{ events: AsyncGenerator<ChatEvent>; draftId: string; userId?: string }>) {
     setError(null);
     setBusy(true);
+    // A new question interrupts the previous answer's speech.
+    speech.stop();
     const controller = new AbortController();
     abort.current = controller;
     let draftId: string | undefined;
@@ -629,6 +662,7 @@ export default function ChatPanel({
                     onAsk={send}
                     onRegenerate={regenerate}
                     canFile={atLeast(role, "member")}
+                    onSpeak={speech.available ? speech.speak : undefined}
                   />
                 ),
               )}
@@ -656,6 +690,7 @@ export default function ChatPanel({
             </div>
           )}
           {screenshot.review}
+          {voice.status}
           <form className="composer" onSubmit={submit}>
             <textarea
               ref={textarea}
@@ -675,8 +710,23 @@ export default function ChatPanel({
               onDragOver={screenshot.onDragOver}
             />
             {screenshot.button}
+            {voice.button}
+            {speech.toggle}
+            {speech.speaking && !busy && (
+              <button type="button" className="secondary" onClick={speech.stop} aria-label="Stop speaking" title="Stop speaking">
+                <Square size={14} />
+              </button>
+            )}
             {busy ? (
-              <button type="button" className="secondary" onClick={() => abort.current?.abort()} aria-label="Stop">
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  abort.current?.abort();
+                  speech.stop();
+                }}
+                aria-label="Stop"
+              >
                 <Square size={16} />
               </button>
             ) : (
