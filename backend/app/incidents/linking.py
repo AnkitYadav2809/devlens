@@ -19,6 +19,7 @@ from app.db.models import (
     ActionRequest, AuditEvent, ChatMessage, DebugRun, Document, Incident, IncidentEvent, IncidentLink,
 )
 from app.db.session import SessionLocal
+from app.notifications.service import members, notify
 
 logger = logging.getLogger("devlens")
 
@@ -198,7 +199,13 @@ async def attach(*, project_id: str, user_id: str, kind: str, ref_id: str, incid
                                details={"incident_id": incident.id, "kind": kind}))
         await session.commit()
         await session.refresh(incident)
-        return incident, new
+    if new:
+        critical = incident.severity in ("high", "critical")
+        await notify(await members(project_id, exclude=[user_id]), project_id=project_id,
+                     kind="incident_critical" if critical else "incident_opened",
+                     title=f"Incident opened{' (' + incident.severity + ')' if incident.severity else ''}: {incident.title}",
+                     link=f"/projects/{project_id}/incidents/{incident.id}")
+    return incident, new
 
 
 async def _incidents_for_fix(session, fix: ActionRequest) -> list[Incident]:
@@ -240,7 +247,9 @@ async def on_regression(fix: ActionRequest, regression: dict) -> None:
     """A deployed fix's error is back: reopen its incidents and say so."""
     try:
         async with SessionLocal() as session:
+            reopened = []
             for incident in await _incidents_for_fix(session, fix):
+                reopened.append(incident.id)
                 if incident.status == "resolved":
                     incident.status, incident.resolved_at = "open", None
                 await _add_events(session, incident, [_event(
@@ -248,6 +257,10 @@ async def on_regression(fix: ActionRequest, regression: dict) -> None:
                     datetime.now(timezone.utc), excerpt=regression.get("signature"),
                     document_id=regression.get("document_id"))])
             await session.commit()
+        await notify(await members(fix.project_id), kind="regression", project_id=fix.project_id,
+                     title=f"Error back after a fix deployed: {fix.payload.get('title') or 'a fix'}",
+                     body=regression.get("signature"),
+                     link=f"/projects/{fix.project_id}/incidents/{reopened[0]}" if reopened else f"/projects/{fix.project_id}/overview")
     except Exception as exc:
         logger.warning("Incident not updated for regression of %s: %s", fix.id, type(exc).__name__)
 

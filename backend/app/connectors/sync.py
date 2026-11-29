@@ -22,6 +22,7 @@ from app.core import jobs
 from app.core.config import settings
 from app.db.models import AuditEvent, Chunk, Connector, Document, ProjectNameHash
 from app.db.session import SessionLocal
+from app.notifications.service import members, notify
 from app.knowledge.importer import chunk_text, embed_chunks
 from app.privacy.project import project_name_hashes
 from app.privacy.service import name_hashes, sanitize
@@ -203,6 +204,11 @@ async def run(connector_id: str) -> None:
                 values["last_synced_at"] = datetime.now(timezone.utc)
             await session.execute(update(Connector).where(Connector.id == connector_id).values(**values))
             await session.commit()
+            failed_connector = await session.get(Connector, connector_id) if status == "error" else None
+        if failed_connector is not None:
+            await notify(await members(failed_connector.project_id, min_role="admin"), kind="sync_failed",
+                         project_id=failed_connector.project_id, title=f"Sync failed: {failed_connector.name}",
+                         body=error, link=f"/projects/{failed_connector.project_id}/connectors")
 
 
 async def save_secret_if_changed(connector_id: str, before: dict, after: dict) -> None:

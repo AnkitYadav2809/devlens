@@ -842,6 +842,17 @@ export interface Learning {
   gap_suggestions: { key: string; title: string; why: string; action: "connectors" | "import"; questions: number; examples: string[] }[];
 }
 
+export interface AppNotification {
+  id: string;
+  project_id: string | null;
+  kind: string;
+  title: string;
+  body: string | null;
+  link: string | null;
+  read: boolean;
+  created_at: string | null;
+}
+
 export interface PostmortemLink { id: string; title: string; status: string }
 
 export interface RetrievalCheck {
@@ -1115,6 +1126,13 @@ export const api = {
   postmortemLinks: (projectId: string) =>
     request<{ debug_runs: Record<string, PostmortemLink>; fixes: Record<string, PostmortemLink> }>(
       "GET", `/projects/${projectId}/postmortem-links`),
+  notifications: (unread = false) =>
+    request<{ unread: number; items: AppNotification[] }>("GET", `/notifications${unread ? "?unread=true" : ""}`),
+  readNotification: (id: string) => request<void>("POST", `/notifications/${id}/read`),
+  readAllNotifications: () => request<void>("POST", "/notifications/read-all"),
+  /** New notifications as they happen (server-sent events). */
+  notificationStream: (signal?: AbortSignal) =>
+    streamEvents<{ event: "notification"; data: AppNotification }>("/notifications/stream", undefined, signal, "GET"),
   /** Recurring problems, regressed fixes and what to add next (no model calls). */
   learning: (projectId: string) => request<Learning>("GET", `/projects/${projectId}/learning`),
   /** The project's fix pull requests, newest first. */

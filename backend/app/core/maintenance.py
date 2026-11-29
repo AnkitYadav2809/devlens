@@ -143,6 +143,18 @@ async def send_budget_alerts() -> int:
     return sent
 
 
+NOTIFICATION_RETENTION_DAYS = 90
+
+
+async def purge_old_notifications() -> None:
+    from app.db.models import Notification
+
+    cutoff = datetime.now(timezone.utc) - timedelta(days=NOTIFICATION_RETENTION_DAYS)
+    async with SessionLocal() as session:
+        await session.execute(delete(Notification).where(Notification.created_at < cutoff))
+        await session.commit()
+
+
 async def run_retention(saver: AsyncPostgresSaver) -> None:
     """Delete data past its retention window. Safe to run from several workers at once."""
     imports = await purge_expired_imports()
@@ -150,6 +162,7 @@ async def run_retention(saver: AsyncPostgresSaver) -> None:
     await purge_sessions_and_stale_evals()
     await send_budget_alerts()
     await queue_weekly()
+    await purge_old_notifications()
     threads = await sweep_checkpoints(saver)
     logger.info(
         "Retention: removed %d expired imports, %d expired links, %d checkpoint threads", imports, links, threads

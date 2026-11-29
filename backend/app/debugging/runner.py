@@ -25,6 +25,7 @@ from app.ai.usage import usage_scope
 from app.core.rate_limit import get_redis
 from app.db.models import DebugRun
 from app.db.session import SessionLocal
+from app.notifications.service import notify
 
 logger = logging.getLogger("devlens")
 
@@ -161,9 +162,17 @@ async def execute(graphs: dict, checkpointer, *, run_id: str, project_id: str, u
         if result.get("status") == "awaiting_approval":
             return  # the stream stays open; the resumed run publishes the rest
         await forward(done_event(run_id, mode, result))
+        status = result.get("status")
+        await notify([user_id], kind="analysis_done", project_id=project_id, link=f"/projects/{project_id}/debug?run={run_id}",
+                     title={"supported": "Analysis finished: verified causes found",
+                            "insufficient_evidence": "Analysis finished: not enough evidence"}.get(status, "Analysis finished"),
+                     body=question[:300] if question else None)
     except asyncio.CancelledError:
         # The worker is stopping: arq runs the job again, and the graph resumes from its checkpoint.
         raise
     except Exception as exc:
         logger.warning("Debug run failed: %s", type(exc).__name__)
         await forward({"event": "error", "detail": "Something went wrong during the analysis. Try again."})
+        await notify([user_id], kind="analysis_failed", project_id=project_id,
+                     link=f"/projects/{project_id}/debug?run={run_id}", title="An analysis failed",
+                     body="Something went wrong during the analysis. Try again.")

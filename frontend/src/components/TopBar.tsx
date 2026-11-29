@@ -5,6 +5,7 @@ import { Link, NavLink, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth";
 import { useTheme, type Theme } from "../theme";
 import SystemBanner from "./SystemBanner";
+import NotificationBell from "./NotificationBell";
 import { Avatar, LogoMark } from "./ui";
 
 const THEMES: { value: Theme; label: string; Icon: typeof Sun }[] = [
@@ -99,6 +100,7 @@ export default function TopBar({ children }: { children?: ReactNode }) {
             <BarChart3 size={15} /> <span>Insights</span>
           </NavLink>
         </nav>
+        <NotificationBell />
         <UserMenu />
       </div>
     </header>

@@ -4555,3 +4555,161 @@ button.recording {
 .incident-option > .stack {
   flex: 1;
 }
+
+/* ---------- Notifications ---------- */
+
+.bell {
+  position: relative;
+}
+
+.bell-button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 50%;
+  background: transparent;
+  border: none;
+  color: var(--on-ink);
+}
+
+.bell-button:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.bell-count {
+  position: absolute;
+  top: 2px;
+  right: 1px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--highlight);
+  color: var(--brand-ink);
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 17px;
+  text-align: center;
+}
+
+.bell-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: 50;
+  width: min(380px, calc(100vw - 32px));
+  max-height: 70vh;
+  overflow: hidden auto;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg, 0 12px 32px rgba(0, 0, 0, 0.18));
+}
+
+.bell-head {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.7rem 0.9rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.bell-head .link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.bell-empty {
+  padding: 1rem 0.9rem;
+  margin: 0;
+}
+
+.bell-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.bell-item {
+  display: grid;
+  gap: 0.15rem;
+  width: 100%;
+  padding: 0.65rem 0.9rem;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  font-weight: 400;
+}
+
+.bell-item:hover {
+  background: var(--surface-2);
+}
+
+.bell-item.unread {
+  background: var(--accent-soft);
+}
+
+.bell-item.unread .bell-title::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 0.4rem;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: middle;
+}
+
+.bell-item.kind-deploy_failed .bell-title,
+.bell-item.kind-regression .bell-title,
+.bell-item.kind-incident_critical .bell-title {
+  color: var(--danger);
+}
+
+.bell-title {
+  font-weight: 600;
+  font-size: 0.86rem;
+}
+
+.bell-body {
+  font-size: 0.8rem;
+  color: var(--text-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.bell-when {
+  font-size: 0.72rem;
+  color: var(--text-3);
+}
+
+/* The panel sits inside the dark top bar: undo its button styles. */
+.bell-panel button {
+  color: var(--text);
+  white-space: normal;
+}
+
+.bell-panel .bell-item {
+  justify-content: start;
+  justify-items: start;
+  align-items: start;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  height: auto;
+}
+
+.bell-panel .bell-head .link {
+  color: var(--accent);
+}

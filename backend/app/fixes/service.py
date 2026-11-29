@@ -37,6 +37,7 @@ from app.fixes import edits, github_ops
 from app.fixes.edits import EditRejected, FileState
 from app.incidents import linking as incident_links
 from app.learning import regressions
+from app.notifications import service as notifications
 from app.privacy.project import project_name_hashes
 from app.privacy.service import sanitize
 
@@ -45,6 +46,16 @@ logger = logging.getLogger("devlens")
 MAX_FILES = 3
 MAX_FILE_CHARS = 60_000
 ACTIVE_STAGES = ("checks", "checks_passed", "merged")
+# Which fix stages people hear about, as (notification kind, title).
+STAGE_NOTICES = {
+    "checks_failed": ("fix_checks_failed", "Checks failed on PR #{pr}: {title}"),
+    "no_checks": ("fix_needs_you", "PR #{pr} has no checks, so it wasn't merged: {title}"),
+    "merge_blocked": ("fix_needs_you", "GitHub didn't merge PR #{pr}: {title}"),
+    "checks_passed": ("fix_needs_you", "PR #{pr} passed its checks and is ready to merge: {title}"),
+    "merged": ("fix_merged", "PR #{pr} merged: {title}"),
+    "deployed": ("fix_deployed", "PR #{pr} deployed: {title}"),
+    "deploy_failed": ("deploy_failed", "Deploy failed after merging PR #{pr}: {title}"),
+}
 # How long to wait for runs to appear, and for the whole thing before giving up watching.
 NO_RUNS_AFTER = timedelta(minutes=10)
 GIVE_UP_AFTER = timedelta(hours=3)
@@ -203,6 +214,13 @@ async def _set(action_id: str, **values) -> None:
 
 async def _fail(action_id: str, detail: str, reason: str = "error") -> None:
     await _set(action_id, status="failed", result={"reason": reason, "detail": detail[:2000]})
+    async with SessionLocal() as session:
+        req = await session.get(ActionRequest, action_id)
+    if req is not None:
+        await notifications.notify(
+            [req.requested_by], kind="fix_failed", project_id=req.project_id, link=f"/projects/{req.project_id}/history",
+            title="This isn't a code change" if reason == "not_code" else "No fix pull request was proposed",
+            body=detail[:500])
 
 
 def _redact(text: str, hashes: set[str]) -> str:
@@ -290,6 +308,9 @@ async def draft(action_id: str) -> None:
     }
     await _set(action_id, status="pending", payload=payload,
                expires_at=_now() + timedelta(hours=settings.CHECKPOINT_RETENTION_HOURS))
+    await notifications.notify([req.requested_by], kind="fix_ready", project_id=req.project_id,
+                               title=f"Fix ready to review: {title}", body=summary,
+                               link=f"/projects/{req.project_id}/history")
 
 
 async def open_pr(action_id: str) -> None:
@@ -432,6 +453,12 @@ async def watch() -> None:
         if new["stage"] != (req.result or {}).get("stage"):
             req.result = new
             await incident_links.on_fix_stage(req, new["stage"])
+            if said := STAGE_NOTICES.get(new["stage"]):
+                kind, title = said
+                await notifications.notify(
+                    [req.requested_by, req.decided_by], kind=kind, project_id=req.project_id,
+                    title=title.format(pr=new.get("pr_number"), title=req.payload.get("title") or "the fix"),
+                    body=new.get("detail"), link=new.get("pr_url") and f"/projects/{req.project_id}/history")
         if new["stage"] in ("checks_failed", "deploy_failed", "deployed", "merged"):
             async with SessionLocal() as session:
                 session.add(AuditEvent(project_id=req.project_id, user_id=req.decided_by, action=f"fix_{new['stage']}",

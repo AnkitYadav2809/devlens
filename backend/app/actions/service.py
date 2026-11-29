@@ -75,7 +75,12 @@ async def ensure_issue_request(*, project_id: str, run_id: str, user_id: str) ->
         session.add(AuditEvent(project_id=project_id, user_id=user_id, action="action_requested",
                                details={"action_id": rid, "kind": "create_issue", "run_id": run_id}))
         await session.commit()
-        return req
+    from app.notifications.service import notify
+
+    await notify([user_id], kind="approval_needed", project_id=project_id, link=f"/projects/{project_id}/debug?run={run_id}",
+                 title=f"Approval needed: file \"{draft['title']}\" in {target.name}?",
+                 body="The investigation finished and is paused until a member approves or rejects the issue.")
+    return req
 
 
 async def set_run_status(run_id: str, status: str) -> None:

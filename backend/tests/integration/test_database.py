@@ -165,3 +165,32 @@ async def test_incident_from_a_debug_run_follows_its_fix():
     assert "Fix pull request #7 deployed: the runs on the merge commit passed" in events
     assert events[-1].startswith("The error came back in CI") and reopened.status == "open"
     assert len(events) == len(set(events))
+
+
+async def test_notifications_reach_members_only_and_count_unread():
+    from sqlalchemy import func, select
+
+    from app.db.models import Notification, ProjectMember, User
+    from app.notifications import service as notifications
+
+    project_id = await _project_with([])
+    async with SessionLocal() as session:
+        admin = User(email=f"a-{uuid.uuid4().hex[:6]}@example.com", password_hash="x")
+        member = User(email=f"m-{uuid.uuid4().hex[:6]}@example.com", password_hash="x")
+        outsider = User(email=f"o-{uuid.uuid4().hex[:6]}@example.com", password_hash="x")
+        session.add_all([admin, member, outsider])
+        await session.flush()
+        session.add_all([ProjectMember(project_id=project_id, user_id=admin.id, role="admin"),
+                         ProjectMember(project_id=project_id, user_id=member.id, role="member")])
+        await session.commit()
+        ids = (admin.id, member.id, outsider.id)
+
+    assert await notifications.members(project_id, min_role="admin") == [ids[0]]
+    assert sorted(await notifications.members(project_id, exclude=[ids[0]])) == [ids[1]]
+    sent = await notifications.notify([ids[0], ids[1], ids[2], ids[1]], kind="incident_opened", project_id=project_id,
+                                      title="Incident opened: checkout 500s", link=f"/projects/{project_id}/incidents/x")
+    assert sent == 2  # the outsider isn't a member; duplicates collapse
+    async with SessionLocal() as session:
+        unread = await session.scalar(select(func.count()).select_from(Notification).where(
+            Notification.user_id == ids[1], Notification.read_at.is_(None)))
+    assert unread == 1

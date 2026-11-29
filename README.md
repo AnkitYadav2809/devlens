@@ -168,6 +168,17 @@ A fix PR that deploys offers *Write postmortem* too. Each analysis and each fix 
 postmortem; afterwards the button opens it. Edit it and **publish** it: published postmortems
 are what **Seen before**, Debug and Chat find the next time something similar happens.
 
+## Notifications
+
+The bell in the top bar shows what needs you and what happened, live (server-sent events through
+Redis), with an unread count; clicking one opens it. You're notified when a fix is ready to review
+or couldn't be drafted, when your fix's checks fail, it merges, deploys or its deploy fails, when an
+agent proposal needs approval, when your analysis finishes (they take minutes), when an incident is
+opened (members) or a fixed error comes back (members), and when a connector sync fails (admins).
+What needs action or affects production is also emailed: approvals, fixes ready to review, failed
+deploys, regressions and high or critical incidents. Notifications are redacted like everything
+else and kept 90 days.
+
 ## Incidents from answers, fixes and CI runs
 
 **Open incident** on a Debug report, a Chat answer, a failed CI run (CI/CD view) or a fix pull
