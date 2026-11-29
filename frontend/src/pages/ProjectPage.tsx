@@ -8,6 +8,7 @@ import {
   History,
   Plug,
   MessageSquare,
+  MessagesSquare,
   Settings,
   Upload,
   Users,
@@ -26,6 +27,7 @@ import IncidentsPanel from "../components/IncidentsPanel";
 import KnowledgePanel from "../components/KnowledgePanel";
 import MembersPanel from "../components/MembersPanel";
 import OverviewPanel from "../components/OverviewPanel";
+import TeamPanel from "../components/TeamPanel";
 import PostmortemsPanel from "../components/PostmortemsPanel";
 import SettingsPanel from "../components/SettingsPanel";
 import TopBar from "../components/TopBar";
@@ -45,6 +47,8 @@ const TABS: Tab[] = [
     description: "Activity, open incidents, knowledge gaps and this week's digest." },
   { path: "chat", label: "Chat", icon: MessageSquare, minRole: "viewer", group: "Workspace",
     description: "Ask questions about this project's knowledge." },
+  { path: "team", label: "Team", icon: MessagesSquare, minRole: "viewer", group: "Workspace",
+    description: "Talk with your team, assign tasks, and ask @devlens for summaries, status and actions." },
   { path: "debug", label: "Debug", icon: Bug, minRole: "viewer", group: "Workspace",
     description: "Describe a bug and get root causes backed by verified evidence." },
   { path: "import", label: "Import", icon: Upload, minRole: "member", group: "Workspace",
@@ -163,6 +167,7 @@ export default function ProjectPage() {
           <Routes>
             <Route path="chat/:conversationId?" element={<ChatPanel projectId={projectId} projectName={project.name} role={role} />} />
             <Route path="overview" element={page(tab("overview"), <OverviewPanel projectId={projectId} role={role} />)} />
+            <Route path="team" element={page(tab("team"), <TeamPanel projectId={projectId} role={role} />)} />
             <Route path="debug" element={page(tab("debug"), <DebugPanel projectId={projectId} role={role} />)} />
             <Route path="connectors" element={page(tab("connectors"), <ConnectorsPanel projectId={projectId} role={role} />)} />
             <Route path="incidents/:incidentId?" element={page(tab("incidents"), <IncidentsPanel projectId={projectId} role={role} />)} />

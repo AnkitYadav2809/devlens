@@ -22,7 +22,7 @@ from app.privacy.service import sanitize_text
 logger = logging.getLogger("devlens")
 
 # Worth an email, not just the bell: someone has to act, or production is affected.
-EMAIL_KINDS = {"approval_needed", "fix_ready", "deploy_failed", "regression", "incident_critical"}
+EMAIL_KINDS = {"approval_needed", "fix_ready", "deploy_failed", "regression", "incident_critical", "task_assigned"}
 ROLE_RANK = {"viewer": 0, "member": 1, "admin": 2}
 
 

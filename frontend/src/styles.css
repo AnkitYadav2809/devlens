@@ -4713,3 +4713,297 @@ button.recording {
 .bell-panel .bell-head .link {
   color: var(--accent);
 }
+
+/* ---------- Team chat ---------- */
+
+.team {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr) 260px;
+  gap: 1rem;
+  height: calc(100vh - 220px);
+  min-height: 460px;
+}
+
+.team-channels,
+.team-tasks {
+  overflow-y: auto;
+  align-content: start;
+}
+
+.team-channels {
+  display: grid;
+  gap: 0.15rem;
+}
+
+.team-channels h3,
+.team-tasks h3 {
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-2);
+  margin: 0 0 0.4rem;
+}
+
+.team-channel {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  justify-content: flex-start;
+  padding: 0.4rem 0.55rem;
+  background: transparent;
+  border: none;
+  font-weight: 450;
+  text-align: left;
+}
+
+.team-channel.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.team-unread {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.team-main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.team-head {
+  padding: 0.7rem 0.9rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.team-head strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+}
+
+.team-messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0.6rem 0.9rem;
+  display: grid;
+  align-content: start;
+  gap: 0.25rem;
+}
+
+.team-empty {
+  margin: 1rem 0;
+}
+
+.team-msg {
+  padding: 0.45rem 0.6rem;
+  border-radius: var(--radius-sm);
+}
+
+.team-msg:hover {
+  background: var(--surface-2);
+}
+
+.team-msg.agent {
+  background: var(--accent-soft);
+  border-left: 3px solid var(--accent);
+}
+
+.team-msg-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.team-msg-head strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.87rem;
+}
+
+.team-msg-assign {
+  margin-left: auto;
+  opacity: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+}
+
+.team-msg:hover .team-msg-assign,
+.team-msg-assign:focus-visible {
+  opacity: 1;
+}
+
+.team-msg-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+
+.mention {
+  padding: 0 0.2rem;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.mention.agent {
+  background: color-mix(in srgb, var(--highlight) 40%, transparent);
+  color: var(--brand-ink);
+}
+
+.team-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.45rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.team-action.done {
+  border-color: var(--border);
+}
+
+.team-action.cancelled,
+.team-action.failed {
+  border-color: var(--border);
+  opacity: 0.8;
+}
+
+.team-action-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-weight: 600;
+  font-size: 0.86rem;
+}
+
+.team-assign {
+  margin-top: 0.45rem;
+  padding: 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  gap: 0.45rem;
+}
+
+.team-composer {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+  padding: 0.6rem 0.9rem 0.3rem;
+  border-top: 1px solid var(--border);
+}
+
+.team-composer textarea {
+  flex: 1;
+  resize: none;
+}
+
+.team-picker {
+  position: absolute;
+  bottom: calc(100% - 4px);
+  left: 0.9rem;
+  z-index: 20;
+  list-style: none;
+  margin: 0;
+  padding: 0.25rem;
+  min-width: 220px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-sm);
+}
+
+.team-picker button {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  width: 100%;
+  justify-content: flex-start;
+  border: none;
+  background: transparent;
+  padding: 0.35rem 0.5rem;
+  font-weight: 450;
+}
+
+.team-picker button.on,
+.team-picker button:hover {
+  background: var(--accent-soft);
+}
+
+.team-privacy {
+  padding: 0 0.9rem 0.5rem;
+  margin: 0;
+  font-size: 0.72rem;
+}
+
+.team-task-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.team-task-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4rem;
+  padding: 0.45rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.team-task-list li.overdue {
+  border-color: var(--danger);
+}
+
+.team-task-list li.overdue .hint {
+  color: var(--danger);
+}
+
+.team-task-title {
+  display: block;
+  font-size: 0.86rem;
+}
+
+@media (max-width: 1000px) {
+  .team {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+  .team-main {
+    min-height: 60vh;
+  }
+}
+
+/* Transparent buttons here: text in the normal colour, not the filled button's white. */
+.team-channel,
+.team-picker button {
+  color: var(--text);
+}
+
+.team-channel.on {
+  color: var(--accent);
+}

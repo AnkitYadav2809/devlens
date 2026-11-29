@@ -168,6 +168,25 @@ A fix PR that deploys offers *Write postmortem* too. Each analysis and each fix 
 postmortem; afterwards the button opens it. Edit it and **publish** it: published postmortems
 are what **Seen before**, Debug and Chat find the next time something similar happens.
 
+## Team chat and tasks
+
+The **Team** tab is a chat for the project's people: channels (`#general` to start), live
+messages, and **@mentions** that notify. Teammates' names stay readable; secrets, tokens, emails
+and phone numbers are redacted before a message is stored.
+
+**@devlens** in a message asks the agent (in the worker). It reads the recent conversation, the
+open incidents, fixes in progress and open tasks, and the most relevant project knowledge, then
+replies: a summary, an answer, a status update. When asked to *do* something it proposes one
+action as a card (open an incident, update an incident's status, severity or add a note, or
+assign someone a task with a due date) and nothing changes until a member clicks **Confirm**
+(once: two people confirming at the same moment can't both run it). The model never sees names:
+teammates become M1, M2…, incidents I1, I2…, and the text is fully redacted before it's sent;
+handles in its reply are turned back into names only for the team.
+
+**Tasks**: assign from any message (**Assign**), from the Tasks column, or through @devlens. The
+assignee is notified (and emailed); **Mine** / **All**; overdue tasks are marked, and assignees
+get a reminder each morning (08:00 UTC) for tasks due or overdue.
+
 ## Notifications
 
 The bell in the top bar shows what needs you and what happened, live (server-sent events through

@@ -853,6 +853,45 @@ export interface AppNotification {
   created_at: string | null;
 }
 
+export interface TeamChannel { id: string; name: string; topic: string | null; unread: number }
+export interface TeamAction {
+  type: "open_incident" | "update_incident" | "assign_task";
+  params: Record<string, string | null>;
+  summary: string;
+  status: "pending" | "running" | "done" | "cancelled" | "failed";
+  by?: string;
+  result?: { text?: string; link?: string; incident_id?: string; task_id?: string };
+}
+export interface TeamMessage {
+  id: string;
+  channel_id: string;
+  user_id: string | null;
+  author: string;
+  body: string;
+  mentions: string[];
+  action: TeamAction | null;
+  reply_to: string | null;
+  created_at: string | null;
+  edited_at: string | null;
+}
+export interface TeamTask {
+  id: string;
+  title: string;
+  assignee_id: string | null;
+  assignee: string | null;
+  created_by: string | null;
+  due_date: string | null;
+  status: "open" | "done";
+  source_kind: string | null;
+  source_id: string | null;
+  created_at: string | null;
+  overdue: boolean;
+}
+export type TeamEvent =
+  | { event: "message" | "message_updated"; data: TeamMessage }
+  | { event: "channel"; data: TeamChannel }
+  | { event: "task"; data: TeamTask };
+
 export interface PostmortemLink { id: string; title: string; status: string }
 
 export interface RetrievalCheck {
@@ -1126,6 +1165,27 @@ export const api = {
   postmortemLinks: (projectId: string) =>
     request<{ debug_runs: Record<string, PostmortemLink>; fixes: Record<string, PostmortemLink> }>(
       "GET", `/projects/${projectId}/postmortem-links`),
+  teamMembers: (projectId: string) =>
+    request<{ id: string; name: string; agent?: boolean }[]>("GET", `/projects/${projectId}/team/members`),
+  teamChannels: (projectId: string) => request<TeamChannel[]>("GET", `/projects/${projectId}/team/channels`),
+  createTeamChannel: (projectId: string, name: string, topic?: string) =>
+    request<TeamChannel>("POST", `/projects/${projectId}/team/channels`, { name, topic }),
+  teamMessages: (projectId: string, channelId: string, before?: string) =>
+    request<TeamMessage[]>("GET", `/projects/${projectId}/team/channels/${channelId}/messages${before ? `?before=${before}` : ""}`),
+  postTeamMessage: (projectId: string, channelId: string, body: string, mentions: string[]) =>
+    request<TeamMessage>("POST", `/projects/${projectId}/team/channels/${channelId}/messages`, { body, mentions }),
+  readTeamChannel: (projectId: string, channelId: string) =>
+    request<void>("POST", `/projects/${projectId}/team/channels/${channelId}/read`),
+  decideTeamAction: (projectId: string, messageId: string, confirm: boolean) =>
+    request<TeamMessage>("POST", `/projects/${projectId}/team/messages/${messageId}/action`, { confirm }),
+  teamStream: (projectId: string, signal?: AbortSignal) =>
+    streamEvents<TeamEvent>(`/projects/${projectId}/team/stream`, undefined, signal, "GET"),
+  tasks: (projectId: string, mine = false, done = false) =>
+    request<TeamTask[]>("GET", `/projects/${projectId}/tasks?mine=${mine}&done=${done}`),
+  createTask: (projectId: string, body: { title: string; assignee_id?: string | null; due_date?: string | null; source_kind?: string; source_id?: string }) =>
+    request<TeamTask>("POST", `/projects/${projectId}/tasks`, body),
+  updateTask: (projectId: string, taskId: string, body: { status?: "open" | "done"; assignee_id?: string; due_date?: string | null; clear_due?: boolean }) =>
+    request<TeamTask>("PATCH", `/projects/${projectId}/tasks/${taskId}`, body),
   notifications: (unread = false) =>
     request<{ unread: number; items: AppNotification[] }>("GET", `/notifications${unread ? "?unread=true" : ""}`),
   readNotification: (id: string) => request<void>("POST", `/notifications/${id}/read`),

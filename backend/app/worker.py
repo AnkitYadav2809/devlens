@@ -21,6 +21,7 @@ from app.db.session import engine
 from app.digests import service as digests
 from app.fixes import service as fixes
 from app.learning import regressions
+from app.team import agent as team_agent_service, service as team_service
 from app.evals import service as evals
 from app.incidents import service as incidents
 from app.postmortems import service as postmortems
@@ -100,6 +101,15 @@ async def fix_watch(ctx: dict) -> None:
     await fixes.watch()
 
 
+async def team_agent(ctx: dict, message_id: str) -> None:
+    # Someone is waiting in the chat: interactive priority at the model.
+    await team_agent_service.respond(message_id)
+
+
+async def task_reminders(ctx: dict) -> None:
+    await team_service.remind_due()
+
+
 async def regression_check(ctx: dict) -> None:
     await regressions.check()
 
@@ -120,6 +130,7 @@ class WorkerSettings:
         func(debug_resume, timeout=HOUR, max_tries=3),
         func(fix_draft, timeout=HOUR, max_tries=2),
         func(fix_open_pr, timeout=600, max_tries=1),
+        func(team_agent, timeout=900, max_tries=1),
         func(incident_timeline, timeout=2 * HOUR),
         func(postmortem_draft, timeout=HOUR),
         func(digest, timeout=HOUR),
@@ -135,6 +146,8 @@ class WorkerSettings:
         cron(fix_watch, minute=set(range(60)), run_at_startup=True, timeout=300),
         # Deployed fixes whose error shows up again in CI.
         cron(regression_check, minute=set(range(5, 60, 10)), timeout=300),
+        # Tasks due today or overdue: a reminder each morning (UTC).
+        cron(task_reminders, hour=8, minute=0, timeout=300),
     ]
     on_startup = startup
     on_shutdown = shutdown

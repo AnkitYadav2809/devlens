@@ -194,3 +194,65 @@ async def test_notifications_reach_members_only_and_count_unread():
         unread = await session.scalar(select(func.count()).select_from(Notification).where(
             Notification.user_id == ids[1], Notification.read_at.is_(None)))
     assert unread == 1
+
+
+async def test_team_agent_never_sends_names_and_actions_run_once(monkeypatch):
+    import asyncio
+
+    from sqlalchemy import select
+
+    from app.db.models import ProjectMember, Task, User
+    from app.team import agent, service as team
+
+    project_id = await _project_with([])
+    async with SessionLocal() as session:
+        asha = User(email=f"asha-{uuid.uuid4().hex[:5]}@example.com", password_hash="x", display_name="Asha Verma")
+        ravi = User(email=f"ravi-{uuid.uuid4().hex[:5]}@example.com", password_hash="x", display_name="Ravi Kumar")
+        session.add_all([asha, ravi])
+        await session.flush()
+        session.add_all([ProjectMember(project_id=project_id, user_id=asha.id, role="admin"),
+                         ProjectMember(project_id=project_id, user_id=ravi.id, role="member")])
+        await session.commit()
+        asha_id, ravi_id = asha.id, ravi.id
+
+    queued = []
+
+    async def no_queue(*a, **k):
+        queued.append(a)
+
+    monkeypatch.setattr(team.jobs, "enqueue", no_queue)
+    general = (await team.channels(project_id, asha_id))[0]["id"]
+    await team.post(project_id, general, ravi_id, "Checkout is down again, Asha Verma knows the pool settings")
+    ask = await team.post(project_id, general, asha_id, "@devlens summarize and ask Ravi Kumar to raise the pool size",
+                          mentions=["devlens", ravi_id])
+    assert queued and queued[0][0] == "team_agent"
+
+    sent = {}
+
+    class FakeModel:
+        async def ainvoke(self, messages):
+            sent["prompt"] = messages[0][1]
+            handle = agent._handles({asha_id: "Asha Verma", ravi_id: "Ravi Kumar"})[ravi_id]
+            return SimpleNamespace(content='{"reply": "Checkout is down; ' + handle + ' can raise the pool.", '
+                                           '"action": {"type": "assign_task", "assignee": "' + handle + '", '
+                                           '"title": "Raise the pool size", "due": null}}')
+
+    async def no_knowledge(**k):
+        return []
+
+    from types import SimpleNamespace
+    monkeypatch.setattr(agent, "llm", FakeModel())
+    monkeypatch.setattr(agent, "retrieve_project_evidence", no_knowledge)
+    await agent.respond(ask["id"])
+    assert "Asha" not in sent["prompt"] and "Ravi" not in sent["prompt"] and "Verma" not in sent["prompt"]
+
+    reply = (await team.messages(project_id, general, asha_id))[-1]
+    assert reply["user_id"] is None and reply["body"] == "Checkout is down; Ravi Kumar can raise the pool."
+    assert reply["action"]["status"] == "pending" and reply["action"]["summary"] == 'Assign Ravi Kumar: "Raise the pool size"'
+
+    results = await asyncio.gather(agent.carry_out(project_id, reply["id"], asha_id, True),
+                                   agent.carry_out(project_id, reply["id"], ravi_id, True), return_exceptions=True)
+    assert sum(1 for r in results if not isinstance(r, Exception)) == 1
+    async with SessionLocal() as session:
+        made = (await session.scalars(select(Task).where(Task.project_id == project_id))).all()
+    assert len(made) == 1 and made[0].assignee_id == ravi_id

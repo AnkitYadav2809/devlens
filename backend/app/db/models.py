@@ -608,3 +608,69 @@ class Notification(Base):
     link: Mapped[str | None] = mapped_column(String(500), nullable=True)
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class TeamChannel(Base):
+    """A team chat channel in a project. Every project has #general."""
+
+    __tablename__ = "team_channels"
+    __table_args__ = (UniqueConstraint("project_id", "name", name="uq_team_channels_name"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(60))
+    topic: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class TeamMessage(Base):
+    """A team chat message. Team chat keeps teammates' names readable but redacts secrets,
+    emails and phone numbers; the agent only ever reads a fully redacted copy."""
+
+    __tablename__ = "team_messages"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    channel_id: Mapped[str] = mapped_column(ForeignKey("team_channels.id", ondelete="CASCADE"))
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    # None: written by the DevLens agent.
+    user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    body: Mapped[str] = mapped_column(Text)
+    # User ids mentioned (they're notified); "devlens" calls the agent.
+    mentions: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
+    # An action the agent proposes, waiting for a member to confirm:
+    # {"type", "params", "summary", "status": pending|done|cancelled|failed, "result", "by"}
+    action: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    reply_to: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class TeamRead(Base):
+    """Up to when someone has read a channel, for unread counts."""
+
+    __tablename__ = "team_reads"
+
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    channel_id: Mapped[str] = mapped_column(ForeignKey("team_channels.id", ondelete="CASCADE"), primary_key=True)
+    last_read_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class Task(Base):
+    """Someone asked to do something: from a team message, the agent, an incident or a fix."""
+
+    __tablename__ = "tasks"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    title: Mapped[str] = mapped_column(String(300))
+    assignee_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="open", server_default="open")  # open | done
+    source_kind: Mapped[str | None] = mapped_column(String(16), nullable=True)  # team_message | incident | fix
+    source_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    # Last day a due/overdue reminder went out, so it's once a day.
+    reminded_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
