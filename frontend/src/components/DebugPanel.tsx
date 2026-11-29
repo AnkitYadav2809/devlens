@@ -5,6 +5,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import {
   api,
   atLeast,
+  type ActionRequest,
   type DebugDraft,
   type DebugEvent,
   type DebugMode,
@@ -18,6 +19,7 @@ import AgentSteps, { type LiveStep } from "./AgentSteps";
 import { MatchList } from "./PostmortemsPanel";
 import Redacted from "./Redacted";
 import Report from "./Report";
+import { ApprovalCard, type ActionOutcome } from "./ApprovalCard";
 import { useScreenshotAttach } from "./ScreenshotAttach";
 import { useVoiceInput } from "./Voice";
 import { Alert } from "./ui";
@@ -150,6 +152,10 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
   const abort = useRef<AbortController | null>(null);
   // Waiting for a worker to pick the run up.
   const [queued, setQueued] = useState(false);
+  // Investigate: propose filing the report as an issue when done, for a person to approve.
+  const [proposeIssue, setProposeIssue] = useState(false);
+  const [approval, setApproval] = useState<ActionRequest | null>(null);
+  const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   // The run on screen, kept for this tab so a reload picks it up again.
   const runKey = `devlens.debugRun.${projectId}`;
@@ -218,7 +224,7 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
     if (!question.trim()) return;
     if (question.trim().length >= 10)
       api.findFix(projectId, question.trim()).then(setSeenBefore, () => setSeenBefore(null));
-    await follow((signal) => api.debugStream(projectId, question, signal, mode), mode);
+    await follow((signal) => api.debugStream(projectId, question, signal, mode, mode === "investigate" && proposeIssue), mode);
   }
 
   /** Show a run's progress: a new one, or one already going (after a reload, or from history). */
@@ -235,6 +241,8 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
     setRunMode(runMode);
     setBusy(true);
     setQueued(false);
+    setApproval(null);
+    setOutcome(null);
     if (!resumed) setSeenBefore(null);
     let runId: string | null = null;
     try {
@@ -273,6 +281,12 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
           setQueued(false);
           const step = ev.data;
           setAgentSteps((list) => [...list.filter((x) => x.n !== step.n), step].sort((a, b) => a.n - b.n));
+        } else if (ev.event === "approval") {
+          // The run is paused for a decision; the stream stays open and carries the outcome.
+          setApproval(ev.data);
+          setDraft(null);
+        } else if (ev.event === "action") {
+          setOutcome(ev.data);
         } else if (ev.event === "draft") {
           setDraft(ev.data);
         } else if (ev.event === "done") {
@@ -354,6 +368,18 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
             ))}
           </div>
           <p className="hint">{MODES.find((m) => m.key === mode)!.hint}</p>
+          {mode === "investigate" && atLeast(role, "member") && (
+            <label className="row check" style={{ gap: "0.5rem", fontWeight: 400 }}>
+              <input
+                type="checkbox"
+                checked={proposeIssue}
+                disabled={busy}
+                onChange={(e) => setProposeIssue(e.target.checked)}
+                style={{ width: "auto" }}
+              />
+              When done, draft a GitHub or Jira issue from the report for my approval (nothing is filed without it)
+            </label>
+          )}
         </div>
         <div className="row spread">
           <p className="hint">Secrets and personal data are redacted before your question reaches the model.</p>
@@ -393,6 +419,15 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
         </p>
       )}
       {draft && <Draft draft={draft} />}
+      {(approval || outcome) && (
+        <ApprovalCard
+          key={approval?.action_id ?? "outcome"}
+          projectId={projectId}
+          request={approval ?? ({ payload: { target: {} } } as ActionRequest)}
+          role={role}
+          outcome={outcome}
+        />
+      )}
       {error && <Alert kind="error">{error}</Alert>}
       {result && (
         <>

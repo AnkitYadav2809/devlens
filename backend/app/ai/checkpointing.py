@@ -41,6 +41,10 @@ async def open_checkpointer():
 
 async def sweep_checkpoints(saver: AsyncPostgresSaver) -> int:
     cutoff = datetime.now(timezone.utc) - timedelta(hours=settings.CHECKPOINT_RETENTION_HOURS)
+    # Approvals nobody decided in time expire first, so their paused runs stop waiting.
+    from app.actions.service import expire_stale
+
+    await expire_stale()
     async with SessionLocal() as session:
         await session.execute(
             update(DebugRun)

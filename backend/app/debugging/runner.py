@@ -77,7 +77,7 @@ async def read_events(run_id: str, *, start: str = "0-0") -> AsyncIterator[dict 
 async def _stored_result(run_id: str) -> dict | None:
     async with SessionLocal() as session:
         run = await session.get(DebugRun, run_id)
-    if run is None or run.status == "running":
+    if run is None or run.status in ("running", "awaiting_approval"):
         return None
     if run.status == "error":
         return {"event": "error", "detail": "Something went wrong during the analysis. Try again."}
@@ -87,18 +87,27 @@ async def _stored_result(run_id: str) -> dict | None:
 
 async def run_graph(
     graph, checkpointer, *, project_id: str, user_id: str, run_id: str, question: str, mode: str = "quick",
-    on_event: Callable[[dict], Awaitable[None]] | None = None,
+    on_event: Callable[[dict], Awaitable[None]] | None = None, propose_issue: bool = False, resume=None,
 ) -> dict:
-    """Run the graph to the end, resuming from its checkpoint if a previous attempt was cut off."""
+    """Run the graph to the end, resuming from its checkpoint if a previous attempt was cut off.
+
+    `resume` continues a graph paused for approval. A graph that pauses returns with
+    status "awaiting_approval" and keeps its checkpoint.
+    """
     config = {"configurable": {"thread_id": run_id}}
     snapshot = await graph.aget_state(config)
-    if snapshot.next:
+    if resume is not None:
+        from langgraph.types import Command
+
+        start = Command(resume=resume)
+    elif snapshot.next:
         # A previous attempt stopped partway (the worker restarted): carry on from there.
         logger.info("Resuming run %s at %s", run_id, ", ".join(snapshot.next))
         start = None
     else:
         start = {"project_id": project_id, "user_id": user_id, "run_id": run_id, "question": question, "evidence": []}
-        start |= {"found": [], "steps": [], "decisions": 0} if mode == "investigate" else {"retrieval_attempts": 0}
+        start |= ({"found": [], "steps": [], "decisions": 0, "propose_issue": propose_issue} if mode == "investigate"
+                  else {"retrieval_attempts": 0})
     final: dict = dict(snapshot.values or {})
     try:
         with usage_scope(project_id=project_id, user_id=user_id, ref_id=run_id):
@@ -113,6 +122,9 @@ async def run_graph(
             await session.execute(update(DebugRun).where(DebugRun.id == run_id).values(status="error"))
             await session.commit()
         raise
+    if (await graph.aget_state(config)).next:
+        # Paused for a person's decision: the checkpoint is what it resumes from.
+        return {**final, "status": "awaiting_approval"}
     # The result is persisted in debug_runs; the intermediate state isn't needed any more.
     await checkpointer.adelete_thread(run_id)
     return final
@@ -126,13 +138,13 @@ def done_event(run_id: str, mode: str, result: dict) -> dict:
 
 
 async def execute(graphs: dict, checkpointer, *, run_id: str, project_id: str, user_id: str, question: str,
-                  mode: str) -> None:
+                  mode: str, propose_issue: bool = False, resume=None) -> None:
     """The worker's job: run it, publishing every event, and always finish with done or error."""
     async with SessionLocal() as session:
         status = await session.scalar(select(DebugRun.status).where(DebugRun.id == run_id))
     if status is None:
         return  # deleted while queued
-    if status != "running":
+    if resume is None and status != "running":
         await publish(run_id, (await _stored_result(run_id)) or {"event": "error", "detail": "The run has ended."})
         return
 
@@ -144,7 +156,10 @@ async def execute(graphs: dict, checkpointer, *, run_id: str, project_id: str, u
 
     try:
         result = await run_graph(graphs[mode], checkpointer, project_id=project_id, user_id=user_id, run_id=run_id,
-                                 question=question, mode=mode, on_event=forward)
+                                 question=question, mode=mode, on_event=forward, propose_issue=propose_issue,
+                                 resume=resume)
+        if result.get("status") == "awaiting_approval":
+            return  # the stream stays open; the resumed run publishes the rest
         await forward(done_event(run_id, mode, result))
     except asyncio.CancelledError:
         # The worker is stopping: arq runs the job again, and the graph resumes from its checkpoint.

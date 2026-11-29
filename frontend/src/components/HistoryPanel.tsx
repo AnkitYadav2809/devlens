@@ -60,9 +60,9 @@ export default function HistoryPanel({ projectId, role }: { projectId: string; r
                 </span>
               )}
               <span className={`badge status-${run.status}`}>{run.status.replace("_", " ")}</span>
-              {run.status === "running" && (
-                <Link to={`../debug?run=${run.run_id}`} className="badge accent" onClick={(e) => e.stopPropagation()}>
-                  Watch progress
+              {(run.status === "running" || run.status === "awaiting_approval") && (
+                <Link to={`../debug?run=${run.run_id}`} className="badge accent">
+                  {run.status === "running" ? "Watch progress" : "Review"}
                 </Link>
               )}
               <span className="muted small nowrap">{new Date(run.created_at).toLocaleString()}</span>

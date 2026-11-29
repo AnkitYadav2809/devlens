@@ -11,7 +11,9 @@ from sqlalchemy import select
 from app.connectors import github, jira, secrets
 from app.connectors.base import ConnectorError
 from app.core.config import settings
-from app.db.models import ChatMessage, Connector, Conversation, DebugRun, Document, Postmortem
+from app.db.models import AuditEvent, ChatMessage, Connector, Conversation, DebugRun, Document, IssueLink, Postmortem
+from app.db.session import SessionLocal
+from app.privacy.project import sanitize_project_text
 
 FOOTER = "_Created with DevLens. Names and secrets are redacted._"
 MAX_EVIDENCE = 4
@@ -20,6 +22,80 @@ MAX_TITLE = 200
 
 class DraftError(ValueError):
     """The thing to draft from doesn't exist or can't be used. Safe to show."""
+
+
+class FilingError(ValueError):
+    """Filing was refused. `status` is the HTTP status to answer with; the message is safe to show."""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+async def issue_targets(session, project_id: str) -> list[Connector]:
+    """The project's connected GitHub repositories and Jira sites, where issues can be filed."""
+    return list((await session.scalars(
+        select(Connector).where(Connector.project_id == project_id, Connector.kind.in_(("github", "jira")),
+                                Connector.secret.is_not(None)).order_by(Connector.kind, Connector.created_at)
+    )).all())
+
+
+async def links_for(session, project_id: str, source_kind: str, source_id: str) -> list[IssueLink]:
+    return list((await session.scalars(
+        select(IssueLink).where(IssueLink.project_id == project_id, IssueLink.source_kind == source_kind,
+                                IssueLink.source_id == source_id).order_by(IssueLink.created_at)
+    )).all())
+
+
+async def target(session, project_id: str, connector_id: str) -> Connector:
+    c = await session.scalar(select(Connector).where(Connector.id == connector_id, Connector.project_id == project_id))
+    if c is None or c.kind not in ("github", "jira") or not c.secret:
+        raise FilingError(404, "Pick a connected GitHub repository or Jira site.")
+    return c
+
+
+async def file_reviewed(
+    *, project_id: str, user_id: str, connector_id: str, title: str, body: str, labels: list[str],
+    source_kind: str, source_id: str, item: int = -1, jira_project: str | None = None,
+    jira_issue_type: str | None = None, allow_duplicate: bool = False,
+) -> IssueLink:
+    """File a draft a person reviewed (the Create issue button, or an approved agent action).
+
+    The source must exist and be theirs to file from, filing the same thing to the same place
+    twice needs allow_duplicate, the text is redacted again before it leaves, and the result is
+    remembered and audited.
+    """
+    async with SessionLocal() as session:
+        connector = await target(session, project_id, connector_id)
+        try:
+            await draft(session, project_id=project_id, user_id=user_id, source_kind=source_kind,
+                        source_id=source_id, item=item)
+        except DraftError as exc:
+            raise FilingError(404, str(exc))
+        if not allow_duplicate:
+            twin = next((link for link in await links_for(session, project_id, source_kind, source_id)
+                         if link.item == item and link.connector_id == connector.id), None)
+            if twin:
+                raise FilingError(409, f"Already filed as {twin.key}: {twin.url}")
+    title = (await sanitize_project_text(project_id, title.strip()))[:MAX_TITLE]
+    text = await sanitize_project_text(project_id, body.strip())
+    labels = [label for label in [(await sanitize_project_text(project_id, x.strip()))[:50] for x in labels] if label]
+    try:
+        made = await create(connector, title=title, body=text, labels=labels,
+                            jira_project=jira_project, jira_issue_type=jira_issue_type)
+    except (ConnectorError, ValueError) as exc:
+        raise FilingError(422, str(exc))
+    async with SessionLocal() as session:
+        link = IssueLink(
+            project_id=project_id, connector_id=connector.id, source_kind=source_kind, source_id=source_id,
+            item=item, provider=connector.kind, key=made["key"], url=made["url"], title=title[:300], created_by=user_id,
+        )
+        session.add(link)
+        session.add(AuditEvent(project_id=project_id, user_id=user_id, action="issue_created",
+                               details={"provider": connector.kind, "key": made["key"], "source_kind": source_kind}))
+        await session.commit()
+        await session.refresh(link)
+    return link
 
 
 def _link(project_id: str, path: str) -> str:

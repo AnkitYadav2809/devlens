@@ -145,6 +145,18 @@ Writing needs **Issues: Read and write** on the GitHub App (or token), and Jira'
 `write:jira-work` scope: signing in with Atlassian now asks for it, so reconnect existing Jira
 connectors (Edit → Sign in again). Without them, filing says exactly which to add.
 
+## Agent actions need approval
+
+In **Investigate** mode, tick *When done, draft a GitHub or Jira issue from the report for my
+approval*. When the investigation finishes with a verified report, the agent drafts the issue
+(the same draft **Create issue** builds) and the run **pauses inside LangGraph** (an interrupt,
+with its checkpoint kept) until a project member decides. The draft shows in Debug, editable, with
+**Approve and file** or **Reject**; runs waiting show **Review** in Debug history. Approving resumes
+the run in the worker, which files it through the same path as Create issue (redacted again,
+duplicates refused, audited); rejecting resumes it without filing. The decision is recorded once
+(two people clicking at once can't both win), and requests not decided within
+`CHECKPOINT_RETENTION_HOURS` (24) expire. Enforced by the graph and the API, not by the UI.
+
 ## CI/CD status
 
 For each connected GitHub repository, **Overview** shows a *Deployments & CI* card and the

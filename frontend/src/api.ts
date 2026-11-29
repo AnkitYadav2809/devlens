@@ -215,7 +215,8 @@ export interface DebuggingReport {
   limitations: string[];
 }
 
-export type RunStatus = "running" | "supported" | "insufficient_evidence" | "error" | "abandoned";
+// awaiting_approval: an investigation paused until someone approves or rejects what the agent proposed.
+export type RunStatus = "running" | "awaiting_approval" | "supported" | "insufficient_evidence" | "error" | "abandoned";
 
 export type DebugMode = "quick" | "investigate";
 
@@ -542,6 +543,10 @@ export type DebugEvent =
   | { event: "run"; data: { run_id: string; question: string; redactions: number; mode?: DebugMode } }
   /** Waiting for a worker to start it. */
   | { event: "queued"; data: Record<string, never> }
+  /** The agent wants to do something outside DevLens; the run is paused until someone decides. */
+  | { event: "approval"; data: ActionRequest }
+  /** How a proposed action ended: done (with the issue link), rejected, failed or skipped. */
+  | { event: "action"; data: { action_id?: string; kind: string; status: string; result: Record<string, string> | null } }
   | { event: "agent_step"; data: AgentStep & { state: "active" | "done" } }
   | { event: "status"; data: { step: DebugStep; state: "active" | "done"; detail: string | null } }
   | { event: "draft"; data: DebugDraft }
@@ -744,6 +749,23 @@ export interface SystemStatus {
     context_length: number | null;
     parameters: string | null;
   };
+}
+
+export interface ActionRequest {
+  action_id: string;
+  run_id: string;
+  kind: "create_issue";
+  status: string;
+  payload: {
+    title: string;
+    body: string;
+    labels: string[];
+    connector_id: string;
+    target: { kind: string; name: string; where: string };
+    jira_project: string | null;
+  };
+  result: Record<string, string> | null;
+  expires_at: string | null;
 }
 
 export interface RetrievalCheck {
@@ -995,8 +1017,12 @@ export const api = {
   /** Re-attach to a run: every event from the start, then live ones, until it ends. */
   debugRunEvents: (projectId: string, runId: string, signal?: AbortSignal) =>
     streamEvents<DebugEvent>(`/projects/${projectId}/debug-runs/${runId}/events`, undefined, signal, "GET"),
-  debugStream: (projectId: string, question: string, signal?: AbortSignal, mode: DebugMode = "quick") =>
-    streamEvents<DebugEvent>(`/projects/${projectId}/debug/stream`, { question, mode }, signal),
+  debugStream: (projectId: string, question: string, signal?: AbortSignal, mode: DebugMode = "quick", proposeIssue = false) =>
+    streamEvents<DebugEvent>(`/projects/${projectId}/debug/stream`, { question, mode, propose_issue: proposeIssue }, signal),
+  approveAction: (projectId: string, actionId: string, edits: { title?: string; body?: string; jira_project?: string }) =>
+    request<ActionRequest>("POST", `/projects/${projectId}/actions/${actionId}/approve`, edits),
+  rejectAction: (projectId: string, actionId: string) =>
+    request<ActionRequest>("POST", `/projects/${projectId}/actions/${actionId}/reject`),
 
   setMcp: (projectId: string, enabled: boolean) =>
     request<{ enabled: boolean }>("PUT", `/projects/${projectId}/mcp`, { enabled }),

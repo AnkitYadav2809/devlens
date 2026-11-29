@@ -9,6 +9,7 @@ from starlette.routing import Route
 from app.agent.graph import build_investigate_graph
 from app.ai.checkpointing import open_checkpointer
 from app.ai.graph import build_debug_graph
+from app.api.v1.actions import router as actions_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.chat import router as chat_router
 from app.api.v1.connectors import router as connectors_router
@@ -65,6 +66,7 @@ app.include_router(auth_router, prefix="/api/v1")
 app.include_router(projects_router, prefix="/api/v1")
 app.include_router(imports_router, prefix="/api/v1")
 app.include_router(debug_router, prefix="/api/v1")
+app.include_router(actions_router, prefix="/api/v1")
 app.include_router(invites_router, prefix="/api/v1")
 app.include_router(chat_router, prefix="/api/v1")
 app.include_router(feedback_router, prefix="/api/v1")

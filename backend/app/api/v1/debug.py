@@ -31,6 +31,8 @@ class DebugRequest(BaseModel):
     question: str = Field(min_length=1, max_length=10_000)
     # quick: one search, then the analysis. investigate: the agent picks more tools first (slower).
     mode: Literal["quick", "investigate"] = "quick"
+    # Investigate only: when done, propose filing the report as an issue, for a person to approve.
+    propose_issue: bool = False
 
 
 class DebugResponse(BaseModel):
@@ -66,20 +68,37 @@ async def _prepare(project_id: str, body: DebugRequest, user: CurrentUser) -> tu
     return result.text, len(result.findings), run_id
 
 
-async def _launch(app, *, project_id: str, user_id: str, run_id: str, question: str, mode: str) -> None:
+async def _launch(app, *, project_id: str, user_id: str, run_id: str, question: str, mode: str,
+                  propose_issue: bool = False) -> None:
     """Start the run: in the worker (survives API restarts), or here when configured so."""
     # The stream exists from now on, so readers can attach before the worker picks the job up.
     await runner.publish(run_id, {"event": "queued"})
+    propose_issue = propose_issue and mode == "investigate"
     if settings.DEBUG_RUNS_IN_WORKER:
-        await jobs.enqueue("debug_run", run_id, project_id, user_id, question, mode, job_id=f"debug:{run_id}")
+        await jobs.enqueue("debug_run", run_id, project_id, user_id, question, mode, propose_issue,
+                           job_id=f"debug:{run_id}")
         return
-    graphs = {"quick": app.state.debug_graph, "investigate": app.state.investigate_graph}
-    task = asyncio.create_task(runner.execute(
-        graphs, app.state.checkpointer, run_id=run_id, project_id=project_id, user_id=user_id,
-        question=question, mode=mode,
-    ))
+    _in_process(app, runner.execute(_graphs(app), app.state.checkpointer, run_id=run_id, project_id=project_id,
+                                    user_id=user_id, question=question, mode=mode, propose_issue=propose_issue))
+
+
+def _graphs(app) -> dict:
+    return {"quick": app.state.debug_graph, "investigate": app.state.investigate_graph}
+
+
+def _in_process(app, coro) -> None:
+    task = asyncio.create_task(coro)
     _detached.add(task)
     task.add_done_callback(_detached.discard)
+
+
+async def resume_run(app, *, run_id: str, project_id: str, user_id: str, mode: str) -> None:
+    """Continue a run paused for approval, now that someone has decided."""
+    if settings.DEBUG_RUNS_IN_WORKER:
+        await jobs.enqueue("debug_resume", run_id, project_id, user_id, mode, job_id=f"resume:{run_id}")
+        return
+    _in_process(app, runner.execute(_graphs(app), app.state.checkpointer, run_id=run_id, project_id=project_id,
+                                    user_id=user_id, question="", mode=mode, resume=True))
 
 
 @router.post("/{project_id}/debug", response_model=DebugResponse)
@@ -91,7 +110,8 @@ async def debug_project(
 ) -> DebugResponse:
     """The whole analysis in one response. The app uses /debug/stream instead."""
     question, _, run_id = await _prepare(project_id, body, user)
-    await _launch(request.app, project_id=project_id, user_id=user.id, run_id=run_id, question=question, mode=body.mode)
+    await _launch(request.app, project_id=project_id, user_id=user.id, run_id=run_id, question=question, mode=body.mode,
+                  propose_issue=body.propose_issue)
     async for event in runner.read_events(run_id):
         if event and event["event"] == "done":
             # Only the public fields, never internal graph state.
@@ -136,7 +156,8 @@ async def debug_project_stream(
     """
     started = time.monotonic()
     question, redactions, run_id = await _prepare(project_id, body, user)
-    await _launch(request.app, project_id=project_id, user_id=user.id, run_id=run_id, question=question, mode=body.mode)
+    await _launch(request.app, project_id=project_id, user_id=user.id, run_id=run_id, question=question, mode=body.mode,
+                  propose_issue=body.propose_issue)
     return _event_stream(run_id, started, {"run_id": run_id, "question": question, "redactions": redactions,
                                            "mode": body.mode})
 

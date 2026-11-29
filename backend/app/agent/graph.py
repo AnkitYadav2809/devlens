@@ -18,7 +18,9 @@ import re
 from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import interrupt
 
+from app.actions import service as actions
 from app.agent import tools
 from app.ai.graph import (
     analyze_issue,
@@ -77,6 +79,8 @@ class InvestigateState(TypedDict, total=False):
     report: dict[str, Any] | None
     error: str | None
     status: str
+    # The person asked for the finished report to be proposed as an issue, for their approval.
+    propose_issue: bool
 
 
 def _one_line(text: str, limit: int) -> str:
@@ -300,6 +304,31 @@ async def persist(state: InvestigateState) -> InvestigateState:
     return {}
 
 
+async def propose_issue(state: InvestigateState) -> InvestigateState:
+    """Propose filing the report as an issue, and wait for a person to approve or reject it.
+
+    The graph pauses at interrupt() with its checkpoint kept; the worker resumes it after the
+    decision. On resume LangGraph runs this node again from the top, so everything before the
+    interrupt is idempotent (one request per run), and the decision is read from the request.
+    """
+    if not state.get("propose_issue") or state.get("status") != "supported":
+        return {}
+    request = await actions.ensure_issue_request(project_id=state["project_id"], run_id=state["run_id"],
+                                                 user_id=state["user_id"])
+    if request is None:
+        emit({"event": "action", "kind": "create_issue", "status": "skipped",
+              "result": {"detail": "No GitHub repository or Jira site is connected, so no issue was drafted."}})
+        return {}
+    if request.status == "pending":
+        await actions.set_run_status(state["run_id"], "awaiting_approval")
+        emit({"event": "approval", **actions.public(request)})
+        interrupt({"action_id": request.id})  # nothing below runs until a person decides
+    outcome = await actions.carry_out(request.id)
+    await actions.set_run_status(state["run_id"], state["status"])
+    emit({"event": "action", **outcome})
+    return {}
+
+
 def build_investigate_graph(checkpointer=None):
     graph = StateGraph(InvestigateState)
     graph.add_node("sanitize_input", traced_node("sanitize_input", sanitize_input))
@@ -312,6 +341,7 @@ def build_investigate_graph(checkpointer=None):
     graph.add_node("verify_claims", traced_node("verify_claims", verify_claims))
     graph.add_node("finish", traced_node("finish", finish))
     graph.add_node("persist", traced_node("persist", persist))
+    graph.add_node("propose_issue", traced_node("propose_issue", propose_issue))
 
     graph.add_edge(START, "sanitize_input")
     graph.add_edge("sanitize_input", "kickoff")
@@ -323,5 +353,6 @@ def build_investigate_graph(checkpointer=None):
     graph.add_edge("verify_findings", "verify_claims")
     graph.add_edge("verify_claims", "finish")
     graph.add_edge("finish", "persist")
-    graph.add_edge("persist", END)
+    graph.add_edge("persist", "propose_issue")
+    graph.add_edge("propose_issue", END)
     return graph.compile(checkpointer=checkpointer)

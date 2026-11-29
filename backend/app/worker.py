@@ -38,10 +38,17 @@ async def startup(ctx: dict) -> None:
     }
 
 
-async def debug_run(ctx: dict, run_id: str, project_id: str, user_id: str, question: str, mode: str) -> None:
+async def debug_run(ctx: dict, run_id: str, project_id: str, user_id: str, question: str, mode: str,
+                    propose_issue: bool = False) -> None:
     # Someone is waiting for this one: interactive priority at the model (no background()).
     await runner.execute(ctx["graphs"], ctx["checkpointer"], run_id=run_id, project_id=project_id,
-                         user_id=user_id, question=question, mode=mode)
+                         user_id=user_id, question=question, mode=mode, propose_issue=propose_issue)
+
+
+async def debug_resume(ctx: dict, run_id: str, project_id: str, user_id: str, mode: str) -> None:
+    """Continue a run that paused for approval, after the decision."""
+    await runner.execute(ctx["graphs"], ctx["checkpointer"], run_id=run_id, project_id=project_id,
+                         user_id=user_id, question="", mode=mode, resume=True)
 
 
 async def shutdown(ctx: dict) -> None:
@@ -91,6 +98,7 @@ class WorkerSettings:
     functions = [
         # Retried if the worker stops mid-run; the graph resumes from its checkpoint.
         func(debug_run, timeout=HOUR, max_tries=3),
+        func(debug_resume, timeout=HOUR, max_tries=3),
         func(incident_timeline, timeout=2 * HOUR),
         func(postmortem_draft, timeout=HOUR),
         func(digest, timeout=HOUR),

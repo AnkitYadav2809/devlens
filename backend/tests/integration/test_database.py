@@ -82,3 +82,37 @@ async def test_identifiers_and_stack_frames_find_exact_chunks(query_vector):
     trace = 'Traceback (most recent call last):\n  File "/srv/app/db/pool.py", line 57, in acquire\nPoolTimeout'
     by_frame = await retrieval.retrieve_project_evidence(project_id=project, question=trace, limit=1)
     assert by_frame[0]["content"].startswith("File: app/db/pool.py (lines 41-80)")
+
+
+async def test_an_approval_is_recorded_once_even_when_two_arrive_together():
+    import asyncio
+    from datetime import datetime, timedelta, timezone
+
+    from app.actions import service as actions
+    from app.db.models import ActionRequest, DebugRun
+
+    project_id = await _project_with([])
+    async with SessionLocal() as session:
+        run = DebugRun(project_id=project_id, user_id="u1", sanitized_question="q", status="awaiting_approval",
+                       mode="investigate")
+        session.add(run)
+        await session.flush()
+        req = ActionRequest(id=actions.request_id(run.id, "create_issue"), project_id=project_id, run_id=run.id,
+                            kind="create_issue", status="pending", payload={"title": "t", "body": "b"},
+                            requested_by="u1", expires_at=datetime.now(timezone.utc) + timedelta(hours=1))
+        session.add(req)
+        await session.commit()
+        action_id = req.id
+
+    results = await asyncio.gather(
+        actions.decide(project_id=project_id, action_id=action_id, user_id="a", approve=True,
+                       edits={"title": "edited title"}),
+        actions.decide(project_id=project_id, action_id=action_id, user_id="b", approve=False),
+        return_exceptions=True,
+    )
+    wins = [r for r in results if not isinstance(r, Exception)]
+    losses = [r for r in results if isinstance(r, actions.ActionError)]
+    assert len(wins) == 1 and len(losses) == 1 and losses[0].status == 409
+    async with SessionLocal() as session:
+        stored = await session.get(ActionRequest, action_id)
+    assert stored.status in ("approved", "rejected") and stored.decided_by in ("a", "b")

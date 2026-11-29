@@ -4168,3 +4168,22 @@ button.recording {
     animation: none;
   }
 }
+
+/* ---------- Agent approvals ---------- */
+
+.approval.pending {
+  border-color: var(--highlight-strong);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--highlight) 35%, transparent), var(--shadow-sm);
+}
+
+.approval.done {
+  border-color: var(--accent);
+}
+
+.approval h2 {
+  font-size: 0.95rem;
+}
+
+.badge.status-awaiting_approval {
+  background: color-mix(in srgb, var(--highlight) 40%, transparent);
+}
