@@ -1293,6 +1293,8 @@ export const api = {
   tasks: (projectId: string, scope: "mine" | "review" | "created" | "all", closed = false) =>
     request<{ items: TeamTask[]; counts: { mine: number; review: number } }>(
       "GET", `/projects/${projectId}/tasks?scope=${scope}&closed=${closed}`),
+  /** Open tasks per person, numbers only. */
+  taskLoad: (projectId: string) => request<Record<string, number>>("GET", `/projects/${projectId}/tasks-load`),
   task: (projectId: string, taskId: string) =>
     request<TeamTask & { events: TaskEvent[] }>("GET", `/projects/${projectId}/tasks/${taskId}`),
   createTask: (projectId: string, body: {

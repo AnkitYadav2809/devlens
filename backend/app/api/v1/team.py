@@ -294,3 +294,10 @@ async def presence(project_id: str, user: CurrentUser = Depends(get_current_user
     """Who has DevLens open on this project right now."""
     await require_project_access(user_id=user.id, project_id=project_id)
     return await team.online(project_id)
+
+
+@router.get("/{project_id}/tasks-load")
+async def task_load(project_id: str, user: CurrentUser = Depends(get_current_user)) -> dict[str, int]:
+    """Open tasks per person, as numbers only (no titles): for spreading work fairly."""
+    await require_project_access(user_id=user.id, project_id=project_id, min_role="member")
+    return await tasks.workload(project_id)

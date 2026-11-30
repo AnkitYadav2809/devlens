@@ -11,6 +11,8 @@ Who can do what (`allowed`):
 - Whoever set it, and any admin, approve or send it back, decide on more time, edit, reassign,
   mark it done themselves, cancel or reopen it.
 - Members can't assign work to admins, and viewers can't be given tasks.
+- Who can see a task at all: its assignee, whoever set it, and admins. Everyone else gets 404,
+  and live updates only reach those people.
 
 Every step is kept as a TaskEvent (the task's history) and tells the people on the other side.
 """
@@ -46,9 +48,19 @@ def can_assign(actor_role: str, assignee_role: str | None) -> str | None:
     return None
 
 
+def can_view(task, user_id: str, role: str) -> bool:
+    """A task is for the people on it: its assignee, whoever set it, and admins."""
+    return role == "admin" or user_id in (task.assignee_id, task.created_by)
+
+
+def visible(user_id: str, role: str):
+    """The SQL side of can_view, for lists and search."""
+    return None if role == "admin" else or_(Task.assignee_id == user_id, Task.created_by == user_id)
+
+
 def allowed(task, user_id: str, role: str) -> list[str]:
     """What this person can do to this task right now. The UI shows exactly these."""
-    if role not in ("member", "admin"):
+    if role not in ("member", "admin") or not can_view(task, user_id, role):
         return []
     manager = role == "admin" or task.created_by == user_id
     assignee = task.assignee_id == user_id
@@ -109,8 +121,18 @@ def _reviewers(t: Task, who: dict[str, dict], actor: str) -> list[str]:
     return [uid for uid, p in who.items() if p["role"] == "admin" and uid != actor]
 
 
-async def _broadcast(t: Task, who: dict[str, dict]) -> None:
-    await publish(t.project_id, "task", task_out(t, who))
+def audience(t: Task, who: dict[str, dict]) -> list[str]:
+    """Who may see this task: the people on it and the project's admins."""
+    return list(dict.fromkeys([u for u in (t.assignee_id, t.created_by) if u and u in who]
+                              + [uid for uid, p in who.items() if p["role"] == "admin"]))
+
+
+async def _broadcast(t: Task, who: dict[str, dict], also: str | None = None) -> None:
+    """Live update only to the people who may see it (and, after a reassignment, the one taken off)."""
+    people_ = audience(t, who)
+    if also and also not in people_:
+        people_.append(also)
+    await publish(t.project_id, "task", task_out(t, who), people_)
 
 
 async def create_task(project_id: str, created_by: str, *, title: str, assignee_id: str | None, due: date | None = None,
@@ -155,6 +177,8 @@ async def list_tasks(project_id: str, user_id: str, role: str, *, scope: str = "
         review_filter.append(Task.created_by == user_id)
     async with SessionLocal() as session:
         query = select(Task).where(Task.project_id == project_id)
+        if (only := visible(user_id, role)) is not None:
+            query = query.where(only)
         if scope == "mine":
             query = query.where(Task.assignee_id == user_id)
         elif scope == "review":
@@ -181,7 +205,7 @@ async def list_tasks(project_id: str, user_id: str, role: str, *, scope: str = "
 async def get_task(project_id: str, task_id: str, user_id: str, role: str) -> dict:
     async with SessionLocal() as session:
         t = await session.scalar(select(Task).where(Task.id == task_id, Task.project_id == project_id))
-        if t is None:
+        if t is None or not can_view(t, user_id, role):
             raise TeamError(404, "Task not found")
         events = (await session.scalars(select(TaskEvent).where(TaskEvent.task_id == t.id)
                                         .order_by(TaskEvent.created_at))).all()
@@ -193,11 +217,20 @@ async def get_task(project_id: str, task_id: str, user_id: str, role: str) -> di
     return out
 
 
-async def _locked(session, project_id: str, task_id: str) -> Task:
+async def _locked(session, project_id: str, task_id: str, user_id: str, role: str) -> Task:
     t = await session.scalar(select(Task).where(Task.id == task_id, Task.project_id == project_id).with_for_update())
-    if t is None:
+    if t is None or not can_view(t, user_id, role):
         raise TeamError(404, "Task not found")
     return t
+
+
+async def workload(project_id: str) -> dict[str, int]:
+    """Open tasks per person: just the numbers, so anyone assigning work can spread it fairly."""
+    async with SessionLocal() as session:
+        rows = (await session.execute(select(Task.assignee_id, func.count()).where(
+            Task.project_id == project_id, Task.assignee_id.is_not(None), Task.status.in_(ACTIVE))
+            .group_by(Task.assignee_id))).all()
+    return dict(rows)
 
 
 async def edit_task(project_id: str, task_id: str, user_id: str, role: str, *, title: str | None = None,
@@ -207,7 +240,7 @@ async def edit_task(project_id: str, task_id: str, user_id: str, role: str, *, t
     who = await people(project_id)
     notes: list[tuple[str, dict]] = []
     async with SessionLocal() as session:
-        t = await _locked(session, project_id, task_id)
+        t = await _locked(session, project_id, task_id, user_id, role)
         if "edit" not in allowed(t, user_id, role):
             raise TeamError(403, "Only whoever set this task, or an admin, can change it.")
         previous_assignee = t.assignee_id
@@ -241,7 +274,7 @@ async def edit_task(project_id: str, task_id: str, user_id: str, role: str, *, t
         t.updated_at = datetime.now(timezone.utc)
         await session.commit()
         await session.refresh(t)
-    await _broadcast(t, who)
+    await _broadcast(t, who, also=previous_assignee)
     actor = who.get(user_id, {}).get("name", "Someone")
     for kind, data in notes:
         if kind == "reassigned" and data["to"] != user_id:
@@ -268,7 +301,7 @@ async def act(project_id: str, task_id: str, user_id: str, role: str, action: st
     actor = who.get(user_id, {}).get("name", "Someone")
     now = datetime.now(timezone.utc)
     async with SessionLocal() as session:
-        t = await _locked(session, project_id, task_id)
+        t = await _locked(session, project_id, task_id, user_id, role)
         if action not in allowed(t, user_id, role):
             raise TeamError(403 if t.status in ACTIVE else 409, _why_not(t, user_id, role, action))
         data = None

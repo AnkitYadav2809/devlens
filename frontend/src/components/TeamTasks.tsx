@@ -4,11 +4,12 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { Link } from "react-router-dom";
+
 import {
   api, atLeast, type Role, type TaskActionKind, type TaskEvent, type TaskStatus, type TeamMember, type TeamTask,
 } from "../api";
 import { Dialog, DialogHeader } from "./Dialog";
-import TaskBoard from "./TaskBoard";
 import Redacted from "./Redacted";
 import { addDays, iso, nextWeekday, parseQuick, similarity, titleFromMessage } from "../taskSmart";
 import { Alert, Avatar } from "./ui";
@@ -92,12 +93,8 @@ export function NewTaskDialog({ projectId, role, me, members, title = "", source
 
   // Who's already busy, and what's already being worked on.
   useEffect(() => {
-    api.tasks(projectId, "all").then((r) => {
-      setOpen(r.items);
-      const counts: Record<string, number> = {};
-      r.items.forEach((t) => { if (t.assignee_id) counts[t.assignee_id] = (counts[t.assignee_id] ?? 0) + 1; });
-      setLoad(counts);
-    }, () => {});
+    api.tasks(projectId, "all").then((r) => setOpen(r.items), () => {});
+    api.taskLoad(projectId).then(setLoad, () => {});
   }, [projectId]);
 
   const parsed = useMemo(() => parseQuick(text, people), [text, people]);
@@ -506,7 +503,6 @@ export default function TeamTasks({ projectId, role, me, members, version, onOpe
   const [tasks, setTasks] = useState<TeamTask[]>([]);
   const [counts, setCounts] = useState({ mine: 0, review: 0 });
   const [adding, setAdding] = useState(false);
-  const [board, setBoard] = useState(false);
   const canCreate = atLeast(role, "member");
 
   const load = useCallback(() => {
@@ -529,7 +525,7 @@ export default function TeamTasks({ projectId, role, me, members, version, onOpe
       <div className="row spread">
         <h3>Tasks</h3>
         <span className="row" style={{ gap: "0.35rem" }}>
-          <button className="secondary small" onClick={() => setBoard(true)} title="Board and calendar"><Columns3 size={13} /> Board</button>
+          <Link className="tasks-open-page" to={`/projects/${projectId}/tasks`} title="Board, list and calendar"><Columns3 size={13} /> Open</Link>
           {canCreate && <button className="small" onClick={() => setAdding(true)}><Plus size={13} /> New</button>}
         </span>
       </div>
@@ -547,7 +543,9 @@ export default function TeamTasks({ projectId, role, me, members, version, onOpe
             Assigned by me
           </button>
         )}
-        <button role="tab" aria-selected={scope === "all"} className={scope === "all" ? "on" : ""} onClick={() => setScope("all")}>All</button>
+        {role === "admin" && (
+          <button role="tab" aria-selected={scope === "all"} className={scope === "all" ? "on" : ""} onClick={() => setScope("all")}>All</button>
+        )}
       </div>
       {scope !== "review" && (
         <label className="task-closed-toggle">
@@ -582,8 +580,6 @@ export default function TeamTasks({ projectId, role, me, members, version, onOpe
         <NewTaskDialog projectId={projectId} role={role} me={me} members={members} onClose={() => setAdding(false)}
           onCreated={(t) => { load(); onOpen(t.id); }} />
       )}
-      {board && <TaskBoard projectId={projectId} role={role} me={me} members={members} version={version}
-        onOpen={onOpen} onClose={() => setBoard(false)} />}
       <p className="hint task-legend"><CircleDot size={11} /> The assignee marks it done; whoever set it approves.</p>
     </aside>
   );

@@ -177,8 +177,12 @@ async def respond(message_id: str) -> None:
             select(ActionRequest).where(ActionRequest.project_id == project_id, ActionRequest.kind == "open_pr",
                                         ActionRequest.status.in_(("drafting", "pending", "approved", "done")))
             .order_by(ActionRequest.created_at.desc()).limit(8))).all())
+        # Its answer is posted where everyone in the conversation reads it, so it only knows the tasks
+        # the asker is on (assigned or set by them), even for an admin: never someone else's tasks.
+        only = team_tasks.visible(msg.user_id or "", "member")
         open_tasks = list((await session.scalars(
-            select(Task).where(Task.project_id == project_id, Task.status.in_(team_tasks.ACTIVE))
+            select(Task).where(Task.project_id == project_id, Task.status.in_(team_tasks.ACTIVE),
+                               *([only] if only is not None else []))
             .order_by(Task.due_date.asc().nulls_last()).limit(15))).all())
 
     names = await team.member_names(project_id)

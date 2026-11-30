@@ -1,7 +1,7 @@
 """Ctrl+K: find anything in your projects by its name or title. Titles only (never message or
 document text), all in projects you're a member of; someone else's direct messages never show."""
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.auth.dependencies import CurrentUser, get_current_user
 from app.db.models import Conversation, Document, Incident, Project, ProjectMember, Task, TeamChannel
@@ -41,7 +41,10 @@ async def search(q: str = Query(min_length=1, max_length=100), user: CurrentUser
                 TeamChannel.project_id.in_(ids), TeamChannel.kind == "channel", TeamChannel.name.ilike(pattern))
                 .limit(PER_KIND))).all():
             add("channel", c.id, f"#{c.name}", c.project_id, f"/projects/{c.project_id}/team?channel={c.id}")
-        for t in (await session.scalars(select(Task).where(Task.project_id.in_(ids), Task.title.ilike(pattern))
+        admin_of = list((await session.scalars(select(ProjectMember.project_id).where(
+            ProjectMember.user_id == user.id, ProjectMember.role == "admin"))).all())
+        mine = or_(Task.project_id.in_(admin_of), Task.assignee_id == user.id, Task.created_by == user.id)
+        for t in (await session.scalars(select(Task).where(Task.project_id.in_(ids), mine, Task.title.ilike(pattern))
                                         .order_by(Task.updated_at.desc()).limit(PER_KIND))).all():
             add("task", t.id, t.title, t.project_id, f"/projects/{t.project_id}/team?task={t.id}")
         for i in (await session.scalars(select(Incident).where(Incident.project_id.in_(ids), Incident.title.ilike(pattern))

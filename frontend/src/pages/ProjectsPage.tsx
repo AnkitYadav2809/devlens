@@ -40,6 +40,7 @@ const KIND: Record<string, [LucideIcon, number]> = {
   task_approved: [CheckCircle2, 150], task_update: [MessageSquare, 215], project_invite: [UserPlus, 320],
   member_joined: [Users, 320], incident_critical: [Siren, 350], incident_opened: [Siren, 350],
   approval_needed: [ClipboardCheck, 38], fix_ready: [Rocket, 160], deploy_failed: [Siren, 350], regression: [Bug, 18],
+  sync_failed: [Plug, 18], dm: [MessageSquare, 262], thread_reply: [MessagesSquare, 262],
 };
 
 function TaskLine({ t }: { t: HomeTask }) {
@@ -191,9 +192,9 @@ export default function ProjectsPage() {
                     )}
                     {st && (st.unread_team > 0 || st.my_open_tasks > 0 || st.open_incidents > 0) && (
                       <div className="project-signals">
-                        {st.unread_team > 0 && <span className="signal team"><MessagesSquare size={12} /> {st.unread_team} unread</span>}
-                        {st.my_open_tasks > 0 && <span className="signal tasks"><ListTodo size={12} /> {st.my_open_tasks} for you</span>}
-                        {st.open_incidents > 0 && <span className="signal incident"><Siren size={12} /> {st.open_incidents} incident{st.open_incidents > 1 ? "s" : ""}</span>}
+                        {st.unread_team > 0 && <span className="signal sig-team"><MessagesSquare size={12} /> {st.unread_team} unread</span>}
+                        {st.my_open_tasks > 0 && <span className="signal sig-tasks"><ListTodo size={12} /> {st.my_open_tasks} for you</span>}
+                        {st.open_incidents > 0 && <span className="signal sig-incident"><Siren size={12} /> {st.open_incidents} incident{st.open_incidents > 1 ? "s" : ""}</span>}
                       </div>
                     )}
                     <div className="meta">

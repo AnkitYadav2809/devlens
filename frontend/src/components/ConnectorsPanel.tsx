@@ -948,15 +948,17 @@ export default function ConnectorsPanel({ projectId, role }: { projectId: string
               <article key={k} className={`source-card src-${k}`}>
                 <div className="source-card-top">
                   <span className="source-logo"><SourceLogo kind={k} size={30} /></span>
-                  {count > 0 && <span className="source-count"><Check size={12} /> {count} connected</span>}
+                  <span className="source-badges">
+                    {count > 0 && <span className="source-count"><Check size={12} /> {count} connected</span>}
+                    {kinds.oauth[k] && <span className="source-oauth"><LogIn size={11} /> One-click sign-in</span>}
+                  </span>
                 </div>
                 <strong>{kinds.kinds[k].label}</strong>
                 <p>{KINDS[k].blurb}</p>
                 <div className="source-card-foot">
-                  {kinds.oauth[k] && <span className="kind-chip"><LogIn size={11} /> One-click sign-in</span>}
                   {admin ? (
                     <button
-                      className={count ? "secondary small" : "small"}
+                      className="source-connect"
                       disabled={unavailable}
                       title={unavailable ? "Set CODE_ROOTS in the backend's .env first" : undefined}
                       onClick={() => {
@@ -965,7 +967,7 @@ export default function ConnectorsPanel({ projectId, role }: { projectId: string
                         setEditing("new");
                       }}
                     >
-                      <Plus size={14} /> {count ? "Add" : "Connect"}
+                      <Plus size={14} /> {count ? "Connect another" : "Connect"}
                     </button>
                   ) : (
                     <span className="hint">Admins connect sources</span>

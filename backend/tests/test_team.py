@@ -76,7 +76,7 @@ def test_whoever_set_it_or_an_admin_signs_it_off():
         can = tasks.allowed(_task(status="in_review"), who, role)
         assert {"approve", "request_changes", "edit", "cancel"} <= set(can)
         assert "submit" not in can
-    assert tasks.allowed(_task(status="in_review"), "dave", "member") == ["comment"]
+    assert tasks.allowed(_task(status="in_review"), "dave", "member") == []  # not on it: can't even see it
     assert tasks.allowed(_task(), "viewer1", "viewer") == []
 
 
@@ -171,3 +171,13 @@ def test_the_daily_email_says_only_what_matters():
                    [("Checkout", 1)], today)
     assert "Good morning, Asha" in text and "overdue by 2 days" in text
     assert "Write notes (Billing)" in text and "Checkout: 1" in text
+
+
+def test_a_task_is_seen_only_by_the_people_on_it_and_admins():
+    t = _task()
+    assert tasks.can_view(t, "bob", "member") and tasks.can_view(t, "alice", "member")
+    assert tasks.can_view(t, "carol", "admin")
+    assert not tasks.can_view(t, "dave", "member") and not tasks.can_view(t, "dave", "viewer")
+    assert tasks.visible("carol", "admin") is None and tasks.visible("dave", "member") is not None
+    who = {"bob": {"role": "member"}, "alice": {"role": "member"}, "carol": {"role": "admin"}, "dave": {"role": "member"}}
+    assert set(tasks.audience(t, who)) == {"bob", "alice", "carol"}

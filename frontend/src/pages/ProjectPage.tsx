@@ -1,5 +1,5 @@
 import {
-  BarChart3, BookOpenCheck, Bug, ChevronRight, ChevronsUpDown, Database, History, LayoutDashboard, LayoutGrid, MessageSquare, MessagesSquare, Plug, Settings, Siren, Upload, Users, type LucideIcon,
+  BarChart3, BookOpenCheck, Bug, ChevronRight, ChevronsUpDown, Database, History, LayoutDashboard, LayoutGrid, ListTodo, MessageSquare, MessagesSquare, Plug, Settings, Siren, Upload, Users, type LucideIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
@@ -18,6 +18,7 @@ import TeamPanel from "../components/TeamPanel";
 import PostmortemsPanel from "../components/PostmortemsPanel";
 import SettingsPanel from "../components/SettingsPanel";
 import TopBar from "../components/TopBar";
+import TasksPage from "../components/TasksPage";
 import Tour from "../components/Tour";
 import { PageHeader, ProjectTile } from "../components/ui";
 
@@ -39,6 +40,8 @@ const TABS: Tab[] = [
     description: "Ask questions about this project's knowledge." },
   { path: "team", hue: 160, label: "Team", icon: MessagesSquare, minRole: "viewer", group: "Workspace",
     description: "Talk with your team, assign tasks, and ask @devlens for summaries, status and actions." },
+  { path: "tasks", hue: 150, label: "Tasks", icon: ListTodo, minRole: "viewer", group: "Workspace",
+    description: "Everything that needs doing: move work along on the board, see what's due, plan on the calendar." },
   { path: "debug", hue: 18, label: "Debug", icon: Bug, minRole: "viewer", group: "Workspace",
     description: "Describe a bug and get root causes backed by verified evidence." },
   { path: "import", hue: 195, label: "Import", icon: Upload, minRole: "member", group: "Workspace",
@@ -161,6 +164,7 @@ export default function ProjectPage() {
             <Route path="chat/:conversationId?" element={<ChatPanel projectId={projectId} projectName={project.name} role={role} />} />
             <Route path="overview" element={page(tab("overview"), <OverviewPanel projectId={projectId} role={role} />)} />
             <Route path="team" element={<TeamPanel projectId={projectId} projectName={project.name} role={role} />} />
+            <Route path="tasks" element={page(tab("tasks"), <TasksPage projectId={projectId} role={role} />)} />
             <Route path="debug" element={page(tab("debug"), <DebugPanel projectId={projectId} role={role} />)} />
             <Route path="connectors" element={page(tab("connectors"), <ConnectorsPanel projectId={projectId} role={role} />)} />
             <Route path="incidents/:incidentId?" element={page(tab("incidents"), <IncidentsPanel projectId={projectId} role={role} />)} />
