@@ -18,6 +18,7 @@ import TeamPanel from "../components/TeamPanel";
 import PostmortemsPanel from "../components/PostmortemsPanel";
 import SettingsPanel from "../components/SettingsPanel";
 import TopBar from "../components/TopBar";
+import Tour from "../components/Tour";
 import { PageHeader, ProjectTile } from "../components/ui";
 
 interface Tab {
@@ -154,6 +155,7 @@ export default function ProjectPage() {
             </Link>
           </div>
         </aside>
+        <Tour />
         <main className={flush ? "project-content flush" : "project-content"}>
           <Routes>
             <Route path="chat/:conversationId?" element={<ChatPanel projectId={projectId} projectName={project.name} role={role} />} />

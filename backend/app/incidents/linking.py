@@ -205,6 +205,9 @@ async def attach(*, project_id: str, user_id: str, kind: str, ref_id: str, incid
                      kind="incident_critical" if critical else "incident_opened",
                      title=f"Incident opened{' (' + incident.severity + ')' if incident.severity else ''}: {incident.title}",
                      link=f"/projects/{project_id}/incidents/{incident.id}")
+        from app.team.service import incident_room
+
+        await incident_room(project_id, incident.id, incident.title, incident.severity, user_id)
     return incident, new
 
 

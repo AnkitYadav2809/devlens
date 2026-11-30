@@ -1,4 +1,4 @@
-import { Plug, Trash2 } from "lucide-react";
+import { Plug, Siren, Trash2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
@@ -32,7 +32,51 @@ const ACTION_TEXT: Record<string, string> = {
   mcp_enabled: "turned on MCP access",
   mcp_disabled: "turned off MCP access",
   mcp_tool: "used DevLens from an AI tool",
+  oncall_changed: "changed who's on call",
+  incident_created: "opened an incident",
+  incident_resolved: "resolved an incident",
 };
+
+/** Who's paged when an incident opens: they're told, and each incident gets its own channel. */
+function OncallCard({ project, onChange }: { project: Project; onChange: () => void }) {
+  const [people, setPeople] = useState<{ id: string; name: string }[]>([]);
+  const [who, setWho] = useState(project.oncall_user_id ?? "");
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api.teamMembers(project.id).then((list) => setPeople(list.filter((m) => !m.agent)), () => {});
+  }, [project.id]);
+  const save = async (value: string) => {
+    setWho(value);
+    setSaved(false);
+    setError(null);
+    try {
+      await api.setOncall(project.id, value || null);
+      setSaved(true);
+      onChange();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+  return (
+    <section className="card stack settings-oncall">
+      <h2 className="row" style={{ gap: "0.45rem" }}><Siren size={17} /> On call</h2>
+      <p className="hint">
+        When an incident opens, DevLens gives it its own channel, pages this person there, and posts a postmortem
+        reminder once it's resolved.
+      </p>
+      <div className="row">
+        <select value={who} onChange={(e) => save(e.target.value)} aria-label="On call">
+          <option value="">Nobody</option>
+          {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
+        {who && <Avatar label={people.find((p) => p.id === who)?.name ?? "?"} small />}
+      </div>
+      {saved && <Alert kind="success">Saved.</Alert>}
+      {error && <Alert kind="error">{error}</Alert>}
+    </section>
+  );
+}
 
 export default function SettingsPanel({ project, onChange }: { project: Project; onChange: () => void }) {
   const navigate = useNavigate();
@@ -98,6 +142,8 @@ export default function SettingsPanel({ project, onChange }: { project: Project;
           </button>
         </div>
       </form>
+
+      <OncallCard project={project} onChange={onChange} />
 
       <section className="card stack settings-mcp">
         <h2 className="row" style={{ gap: "0.45rem" }}>

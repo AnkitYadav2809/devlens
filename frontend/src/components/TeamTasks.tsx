@@ -1,6 +1,6 @@
 import {
   AlertTriangle, AtSign, BookOpenCheck, Bug, CalendarClock, Check, CheckCircle2, CircleDot, Clock, Flag, GitPullRequest,
-  ListPlus, Loader2, Pencil, Play, Plus, Repeat, RotateCcw, Search, Send, Sparkles, Undo2, X,
+  Columns3, ListPlus, Loader2, Pencil, Play, Plus, Repeat, RotateCcw, Search, Send, Sparkles, Undo2, X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -8,6 +8,7 @@ import {
   api, atLeast, type Role, type TaskActionKind, type TaskEvent, type TaskStatus, type TeamMember, type TeamTask,
 } from "../api";
 import { Dialog, DialogHeader } from "./Dialog";
+import TaskBoard from "./TaskBoard";
 import Redacted from "./Redacted";
 import { addDays, iso, nextWeekday, parseQuick, similarity, titleFromMessage } from "../taskSmart";
 import { Alert, Avatar } from "./ui";
@@ -505,6 +506,7 @@ export default function TeamTasks({ projectId, role, me, members, version, onOpe
   const [tasks, setTasks] = useState<TeamTask[]>([]);
   const [counts, setCounts] = useState({ mine: 0, review: 0 });
   const [adding, setAdding] = useState(false);
+  const [board, setBoard] = useState(false);
   const canCreate = atLeast(role, "member");
 
   const load = useCallback(() => {
@@ -526,7 +528,10 @@ export default function TeamTasks({ projectId, role, me, members, version, onOpe
     <aside className="team-tasks stack">
       <div className="row spread">
         <h3>Tasks</h3>
-        {canCreate && <button className="secondary small" onClick={() => setAdding(true)}><Plus size={13} /> New</button>}
+        <span className="row" style={{ gap: "0.35rem" }}>
+          <button className="secondary small" onClick={() => setBoard(true)} title="Board and calendar"><Columns3 size={13} /> Board</button>
+          {canCreate && <button className="small" onClick={() => setAdding(true)}><Plus size={13} /> New</button>}
+        </span>
       </div>
       <div className="task-tabs" role="tablist">
         <button role="tab" aria-selected={scope === "mine"} className={scope === "mine" ? "on" : ""} onClick={() => setScope("mine")}>
@@ -577,6 +582,8 @@ export default function TeamTasks({ projectId, role, me, members, version, onOpe
         <NewTaskDialog projectId={projectId} role={role} me={me} members={members} onClose={() => setAdding(false)}
           onCreated={(t) => { load(); onOpen(t.id); }} />
       )}
+      {board && <TaskBoard projectId={projectId} role={role} me={me} members={members} version={version}
+        onOpen={onOpen} onClose={() => setBoard(false)} />}
       <p className="hint task-legend"><CircleDot size={11} /> The assignee marks it done; whoever set it approves.</p>
     </aside>
   );

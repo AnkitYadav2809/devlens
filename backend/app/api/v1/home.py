@@ -66,7 +66,8 @@ async def home(user: CurrentUser = Depends(get_current_user)) -> dict:
             select(TeamMessage.project_id, func.count())
             .join(TeamChannel, TeamChannel.id == TeamMessage.channel_id)
             .outerjoin(TeamRead, and_(TeamRead.channel_id == TeamChannel.id, TeamRead.user_id == user.id))
-            .where(TeamMessage.project_id.in_(ids), TeamMessage.deleted_at.is_(None),
+            .where(TeamMessage.project_id.in_(ids), TeamMessage.deleted_at.is_(None), TeamMessage.thread_id.is_(None),
+                   or_(TeamChannel.kind == "channel", TeamChannel.dm_key.contains(user.id)),
                    or_(TeamMessage.user_id.is_(None), TeamMessage.user_id != user.id),
                    or_(TeamRead.last_read_at.is_(None), TeamMessage.created_at > TeamRead.last_read_at))
             .group_by(TeamMessage.project_id))

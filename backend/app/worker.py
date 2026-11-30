@@ -106,6 +106,12 @@ async def team_agent(ctx: dict, message_id: str) -> None:
     await team_agent_service.respond(message_id)
 
 
+async def daily_digest(ctx: dict) -> None:
+    from app.notifications.daily import send_daily
+
+    await send_daily()
+
+
 async def task_reminders(ctx: dict) -> None:
     await team_tasks.remind_due()
 
@@ -148,6 +154,7 @@ class WorkerSettings:
         cron(regression_check, minute=set(range(5, 60, 10)), timeout=300),
         # Tasks due today or overdue: a reminder each morning (UTC).
         cron(task_reminders, hour=8, minute=0, timeout=300),
+        cron(daily_digest, hour=8, minute=10, timeout=900),
     ]
     on_startup = startup
     on_shutdown = shutdown

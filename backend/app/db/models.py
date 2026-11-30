@@ -48,6 +48,8 @@ class User(Base):
     display_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     # Notifications by email as well as in the app (the bell). Account emails always go.
     email_notifications: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    # A short email each morning: tasks due, reviews waiting, open incidents.
+    daily_digest: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -65,6 +67,8 @@ class Project(Base):
     # Off by default: it sends redacted project knowledge to a model outside DevLens.
     mcp_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Who's paged when an incident opens (a member of the project), if anyone.
+    oncall_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
 
 
 class ProjectMember(Base):
@@ -617,7 +621,8 @@ class TeamChannel(Base):
     """A team chat channel in a project. Every project has #general."""
 
     __tablename__ = "team_channels"
-    __table_args__ = (UniqueConstraint("project_id", "name", name="uq_team_channels_name"),)
+    __table_args__ = (UniqueConstraint("project_id", "name", name="uq_team_channels_name"),
+                      UniqueConstraint("project_id", "dm_key", name="uq_team_channels_dm"))
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
@@ -625,6 +630,11 @@ class TeamChannel(Base):
     topic: Mapped[str | None] = mapped_column(String(300), nullable=True)
     created_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # channel | dm. A direct message's dm_key is its two members' ids, sorted, joined by ":".
+    kind: Mapped[str] = mapped_column(String(8), default="channel", server_default="channel")
+    dm_key: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # An incident's own room.
+    incident_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
 
 
 class TeamMessage(Base):
@@ -645,6 +655,8 @@ class TeamMessage(Base):
     # {"type", "params", "summary", "status": pending|done|cancelled|failed, "result", "by"}
     action: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     reply_to: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    # In a thread: the message that started it. Thread replies stay out of the channel's flow.
+    thread_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # {"👍": [user_id, …]}

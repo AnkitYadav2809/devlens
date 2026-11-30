@@ -64,6 +64,7 @@ class UserResponse(BaseModel):
     email: str
     display_name: str | None = None
     email_notifications: bool = True
+    daily_digest: bool = True
     created_at: datetime | None = None
 
 
@@ -71,6 +72,7 @@ class ProfileUpdate(BaseModel):
     """Only the fields sent are changed."""
     display_name: str | None = Field(default=None, max_length=100)
     email_notifications: bool | None = None
+    daily_digest: bool | None = None
 
 
 class PasswordChange(BaseModel):
@@ -182,7 +184,8 @@ async def logout(response: Response, devlens_refresh: str | None = Cookie(defaul
 
 def _profile(u: User) -> UserResponse:
     return UserResponse(id=u.id, email=u.email, display_name=u.display_name,
-                        email_notifications=u.email_notifications, created_at=u.created_at)
+                        email_notifications=u.email_notifications, daily_digest=u.daily_digest,
+                        created_at=u.created_at)
 
 
 async def _check_password(user_id: str, password: str) -> User:
@@ -207,6 +210,8 @@ async def update_profile(body: ProfileUpdate, user: CurrentUser = Depends(get_cu
             account.display_name = " ".join((body.display_name or "").split()) or None
         if body.email_notifications is not None:
             account.email_notifications = body.email_notifications
+        if body.daily_digest is not None:
+            account.daily_digest = body.daily_digest
         await session.commit()
         return _profile(account)
 

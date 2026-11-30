@@ -33,7 +33,8 @@ export function AuthLayout({ children }: { children: ReactNode }) {
           <LogoMark />
           DevLens
         </span>
-        <div>
+        <div className="auth-hero">
+          <img className="auth-logo" src="/logo.png" alt="" />
           <h1>Debug faster, without leaking a single secret.</h1>
           <p>Turn your team's chats, logs and docs into evidence-backed answers.</p>
           <div className="features">
@@ -49,8 +50,20 @@ export function AuthLayout({ children }: { children: ReactNode }) {
               </div>
             ))}
           </div>
+          <div className="auth-preview" aria-hidden>
+            <div className="auth-preview-q">Why is checkout returning 500s since this afternoon?</div>
+            <div className="auth-preview-a">
+              <img src="/logo.png" alt="" />
+              <div>
+                <p>The deploy at 14:02 halved the database pool <mark>[1]</mark>, and requests queue until they time out <mark>[2]</mark>.</p>
+                <span className="auth-preview-chips">
+                  <span>#incidents · Slack</span><span>pool.py lines 40–75</span><span className="ok">2 secrets redacted</span>
+                </span>
+              </div>
+            </div>
+          </div>
         </div>
-        <span className="auth-foot">Privacy-first debugging assistant</span>
+        <span className="auth-foot">Privacy-first debugging assistant · runs on your own machine</span>
       </aside>
       <main className="auth-main">
         <div className="auth-card">

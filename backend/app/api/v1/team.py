@@ -29,6 +29,16 @@ class MessageIn(BaseModel):
     mentions: list[str] = Field(default_factory=list, max_length=20)
     reply_to: str | None = Field(default=None, max_length=36)
     attachment_ids: list[str] = Field(default_factory=list, max_length=team.MAX_FILES)
+    # Reply in this message's thread.
+    thread_id: str | None = Field(default=None, max_length=36)
+
+
+class DmIn(BaseModel):
+    user_id: str = Field(max_length=36)
+
+
+class TypingIn(BaseModel):
+    thread_id: str | None = Field(default=None, max_length=36)
 
 
 class MessageEdit(BaseModel):
@@ -113,7 +123,7 @@ async def post_message(project_id: str, channel_id: str, body: MessageIn, user: 
         await check_rate_limit(f"team-agent:{user.id}", limit=10)
     try:
         return await team.post(project_id, channel_id, user.id, body.body, mentions=body.mentions,
-                               reply_to=body.reply_to, attachment_ids=body.attachment_ids)
+                               reply_to=body.reply_to, attachment_ids=body.attachment_ids, thread_id=body.thread_id)
     except team.TeamError as exc:
         raise _err(exc)
 
@@ -247,3 +257,40 @@ async def task_action(project_id: str, task_id: str, body: TaskActionIn, user: C
         return await tasks.act(project_id, task_id, user.id, role, body.action, note=body.note, due=body.due_date)
     except team.TeamError as exc:
         raise _err(exc)
+
+
+@router.get("/{project_id}/team/messages/{message_id}/thread")
+async def get_thread(project_id: str, message_id: str, user: CurrentUser = Depends(get_current_user)) -> dict:
+    """{root, items}: the message that started the thread and its replies."""
+    await require_project_access(user_id=user.id, project_id=project_id)
+    try:
+        return await team.thread(project_id, message_id, user.id)
+    except team.TeamError as exc:
+        raise _err(exc)
+
+
+@router.post("/{project_id}/team/dm")
+async def open_dm(project_id: str, body: DmIn, user: CurrentUser = Depends(get_current_user)) -> dict:
+    """The direct message with a teammate (started if new). Only the two of you can see it."""
+    await require_project_access(user_id=user.id, project_id=project_id)
+    try:
+        return await team.open_dm(project_id, user.id, body.user_id)
+    except team.TeamError as exc:
+        raise _err(exc)
+
+
+@router.post("/{project_id}/team/channels/{channel_id}/typing", status_code=204)
+async def typing(project_id: str, channel_id: str, body: TypingIn, user: CurrentUser = Depends(get_current_user)) -> None:
+    await require_project_access(user_id=user.id, project_id=project_id)
+    await check_rate_limit(f"typing:{user.id}", limit=40)
+    try:
+        await team.typing(project_id, channel_id, user.id, body.thread_id)
+    except team.TeamError as exc:
+        raise _err(exc)
+
+
+@router.get("/{project_id}/team/presence")
+async def presence(project_id: str, user: CurrentUser = Depends(get_current_user)) -> list[str]:
+    """Who has DevLens open on this project right now."""
+    await require_project_access(user_id=user.id, project_id=project_id)
+    return await team.online(project_id)

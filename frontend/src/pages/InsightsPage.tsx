@@ -1,8 +1,9 @@
-import { ChevronDown, Gauge, ThumbsUp } from "lucide-react";
+import { ChevronDown, Gauge, ShieldCheck, ThumbsUp } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation, useSearchParams } from "react-router-dom";
 
 import { api, type InsightFilters, type Project } from "../api";
+import ActivityLog from "../components/ActivityLog";
 import QualityDashboard from "../components/QualityDashboard";
 import TopBar from "../components/TopBar";
 import UsageDashboard from "../components/UsageDashboard";
@@ -165,6 +166,7 @@ export default function InsightsPage() {
     () => [
       { path: "usage", label: "Usage & cost", icon: Gauge },
       { path: "quality", label: "Quality", icon: ThumbsUp },
+      { path: "activity", label: "Activity (admins)", icon: ShieldCheck },
     ],
     [],
   );
@@ -172,7 +174,7 @@ export default function InsightsPage() {
     <>
       <TopBar />
       <main className="page" style={{ maxWidth: 1440 }}>
-        <PageHeader title="Insights" description="Model usage, cost and answer quality across your projects." />
+        <PageHeader title="Insights" description="Model usage, cost, answer quality, and who did what across your projects." />
         <nav className="insights-nav">
           {tabs.map(({ path, label, icon: Icon }) => (
             <NavLink key={path} to={{ pathname: path, search }}>
@@ -183,6 +185,7 @@ export default function InsightsPage() {
         <Routes>
           <Route path="usage" element={<UsageDashboard />} />
           <Route path="quality" element={<QualityDashboard />} />
+          <Route path="activity" element={<ActivityLog />} />
           <Route path="*" element={<Navigate to="usage" replace />} />
         </Routes>
       </main>

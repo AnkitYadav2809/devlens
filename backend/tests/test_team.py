@@ -138,3 +138,36 @@ def test_mail_to_reserved_test_domains_is_never_sent():
         assert undeliverable(to), to
     for to in ("ankit@gmail.com", "ops@example-corp.com", "me@company.io"):
         assert not undeliverable(to), to
+
+
+def test_the_agent_can_turn_a_conversation_into_several_tasks():
+    raw = {"type": "create_tasks", "tasks": [
+        {"assignee": HANDLES["u1"], "title": "Restore the pool size", "due": "2030-01-02"},
+        {"assignee": "M99", "title": "Nobody we know"},
+        {"assignee": HANDLES["u2"], "title": "Add an alert on p95"},
+    ]}
+    action, why = agent.parse_action(raw, HANDLES, {})
+    assert why is None and action["type"] == "create_tasks"
+    assert [t["assignee_id"] for t in action["params"]["tasks"]] == ["u1", "u2"]
+    assert agent.describe(action, NAMES, {}).startswith("Create 2 tasks: Asha Verma: Restore the pool size (due 2030-01-02)")
+    assert agent.parse_action({"type": "create_tasks", "tasks": "junk"}, HANDLES, {})[0] is None
+
+
+def test_direct_messages_are_only_for_their_two_people():
+    dm = SimpleNamespace(kind="dm", dm_key="a:b")
+    channel = SimpleNamespace(kind="channel", dm_key=None)
+    assert team.can_see(dm, "a") and team.can_see(dm, "b") and not team.can_see(dm, "c")
+    assert team.can_see(channel, "c")
+    assert team.can_see(dm, None)  # DevLens itself, answering when mentioned there
+    assert team.dm_members(dm) == ["a", "b"] and team.dm_members(channel) is None
+
+
+def test_the_daily_email_says_only_what_matters():
+    from app.notifications.daily import compose
+
+    today = date(2030, 1, 10)
+    assert compose("Asha", [], [], [], today) is None
+    text = compose("Asha", [("Fix login", "Checkout", date(2030, 1, 8))], [("Write notes", "Billing")],
+                   [("Checkout", 1)], today)
+    assert "Good morning, Asha" in text and "overdue by 2 days" in text
+    assert "Write notes (Billing)" in text and "Checkout: 1" in text

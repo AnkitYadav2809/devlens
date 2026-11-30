@@ -52,7 +52,15 @@ async def stream(project_id: str | None = Query(default=None, max_length=36),
     """Server-sent events: "ready" on connect, a "notification" per new notification, and, with
     project_id, that project's team chat and task events (message, message_updated, channel, task)."""
     channels = {service.channel(user.id): lambda item: ("notification", item)}
+    tick = None
     if project_id:
         await require_project_access(user_id=user.id, project_id=project_id)
-        channels[team.live_channel(project_id)] = lambda item: (item["event"], item["data"])
-    return live.stream_response(live.follow(channels))
+        team_event = lambda item: (item["event"], item["data"])  # noqa: E731
+        channels[team.live_channel(project_id)] = team_event
+        # Direct messages, and typing in them, reach only their two people.
+        channels[team.user_channel(project_id, user.id)] = team_event
+
+        async def present() -> None:
+            await team.touch_presence(project_id, user.id)
+        tick = present
+    return live.stream_response(live.follow(channels, on_tick=tick))

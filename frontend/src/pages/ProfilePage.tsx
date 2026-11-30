@@ -102,6 +102,19 @@ function NotificationSection() {
           <span className="hint">{on ? `Sent to ${user?.email}.` : "Off: you'll only see them in the bell."}</span>
         </span>
       </label>
+      <label className={`option-toggle ${user?.daily_digest !== false && on ? "on" : ""} ${on ? "" : "unavailable"}`}>
+        <input type="checkbox" role="switch" checked={user?.daily_digest !== false && on} disabled={busy || !on}
+          onChange={() => run(async () => {
+            const next = !(user?.daily_digest !== false);
+            setUser(await api.setDailyDigest(next));
+            return next ? "You'll get a short email each morning when something's due." : "No more morning emails.";
+          })} />
+        <span className="option-switch" aria-hidden="true" />
+        <span className="option-text">
+          <span className="option-title">Morning summary</span>
+          <span className="hint">Each morning: tasks due or overdue, reviews waiting, open incidents. Only on days with something.</span>
+        </span>
+      </label>
       <p className="hint">Account emails (password resets, email changes) and invites always go out. Weekly digests have their own setting in each project.</p>
       {feedback}
     </Section>

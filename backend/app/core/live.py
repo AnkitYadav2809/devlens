@@ -9,7 +9,7 @@ chat), and a server reload or deploy never waits on streams that would otherwise
 """
 import asyncio
 import json
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 
 from fastapi.responses import StreamingResponse
 
@@ -24,18 +24,23 @@ def sse(event: str, data) -> str:
 
 
 async def follow(channels: dict[str, Callable[[dict], tuple[str, object]]],
-                 *, max_seconds: float = STREAM_MAX_SECONDS) -> AsyncIterator[str]:
-    """Redis channel → how its messages become (event, data)."""
+                 *, max_seconds: float = STREAM_MAX_SECONDS,
+                 on_tick: Callable[[], Awaitable[None]] | None = None) -> AsyncIterator[str]:
+    """Redis channel → how its messages become (event, data). on_tick runs on connect and at each keep-alive."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + max_seconds
     # The Redis client is shared by the whole process: close only this stream's pubsub, never the client.
     pubsub = get_redis().pubsub()
     await pubsub.subscribe(*channels)
     try:
+        if on_tick:
+            await on_tick()
         yield sse("ready", {})
         while (left := deadline - loop.time()) > 0:
             message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=min(KEEPALIVE_SECONDS, left))
             if message is None:
+                if on_tick:
+                    await on_tick()
                 yield ": keep-alive\n\n"
                 continue
             raw = message["data"].decode() if isinstance(message["data"], bytes) else message["data"]

@@ -13,6 +13,7 @@ from app.db.session import SessionLocal
 from app.incidents import linking, service
 from app.privacy.project import sanitize_project_text
 from app.projects.service import require_project_access
+from app.team import service as team
 
 router = APIRouter(prefix="/projects", tags=["incidents"])
 
@@ -167,6 +168,7 @@ async def create_incident(
         await session.refresh(incident)
     if doc_ids:
         await service.start(incident.id)
+    await team.incident_room(project_id, incident.id, incident.title, incident.severity, user.id)
     return _out(incident)
 
 
@@ -210,9 +212,12 @@ async def update_incident(
                 details={"incident_id": incident_id},
             ))
         _touch(incident)
+        resolved = body.status == "resolved" and "status" in body.model_fields_set
         await session.commit()
         await session.refresh(incident)
-        return _out(incident)
+    if resolved:
+        await team.incident_resolved(project_id, incident_id)
+    return _out(incident)
 
 
 @router.delete("/{project_id}/incidents/{incident_id}", status_code=204)

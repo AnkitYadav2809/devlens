@@ -12,6 +12,19 @@ export interface Project {
   created_at: string;
   // Whether members' AI tools may read this project over MCP.
   mcp_enabled?: boolean;
+  /** Who's paged when an incident opens. */
+  oncall_user_id?: string | null;
+}
+
+/** Ctrl+K: something found by its name or title. */
+export interface SearchHit {
+  kind: "project" | "channel" | "task" | "incident" | "document" | "chat";
+  id: string; title: string; project_id: string; project: string; link: string;
+}
+
+export interface AuditItem {
+  id: string; project_id: string; project: string; user_id: string; who: string; action: string;
+  details: Record<string, unknown>; created_at: string;
 }
 
 export interface Member {
@@ -422,6 +435,8 @@ export interface User {
   display_name?: string | null;
   /** Notifications by email too, not just the bell. */
   email_notifications?: boolean;
+  /** A short email each morning: due tasks, reviews, incidents. */
+  daily_digest?: boolean;
   created_at?: string | null;
 }
 
@@ -870,7 +885,13 @@ export interface AppNotification {
   created_at: string | null;
 }
 
-export interface TeamChannel { id: string; name: string; topic: string | null; unread: number; last_read_at: string | null }
+export interface TeamChannel {
+  id: string; name: string; topic: string | null; unread: number; last_read_at: string | null;
+  /** A direct message is only for its two people; dm_with is the other one. */
+  kind: "channel" | "dm"; dm_with: string | null;
+  /** An incident's own room. */
+  incident_id: string | null;
+}
 /** Someone in the project (only teammates see each other's email), or the DevLens agent. */
 export interface TeamMember { id: string; name: string; email?: string; role?: Role; agent?: boolean }
 export interface TeamFile { id: string; filename: string; content_type: string; size: number }
@@ -897,6 +918,11 @@ export interface TeamMessage {
   /** Emoji → who reacted. */
   reactions: Record<string, string[]>;
   deleted: boolean;
+  /** A reply in this message's thread (the message that started it). */
+  thread_id: string | null;
+  reply_count: number;
+  last_reply_at: string | null;
+  thread_people: string[];
   created_at: string | null;
   edited_at: string | null;
 }
@@ -941,6 +967,7 @@ export type TeamEvent =
   | { event: "task"; data: TeamTask };
 export type LiveEvent =
   | { event: "ready"; data: Record<string, never> }
+  | { event: "typing"; data: { channel_id: string; user_id: string; thread_id: string | null } }
   | { event: "notification"; data: AppNotification }
   | TeamEvent;
 
@@ -1022,6 +1049,21 @@ export const api = {
   logout: () => fetch("/api/v1/auth/logout", { method: "POST", credentials: "same-origin" }).catch(() => {}),
   updateProfile: (display_name: string | null) => request<User>("PATCH", "/auth/me", { display_name }),
   setEmailNotifications: (on: boolean) => request<User>("PATCH", "/auth/me", { email_notifications: on }),
+  setDailyDigest: (on: boolean) => request<User>("PATCH", "/auth/me", { daily_digest: on }),
+  search: (q: string) => request<SearchHit[]>("GET", `/search?q=${encodeURIComponent(q)}`),
+  activity: (params: { project_id?: string; action?: string; before?: string }) => {
+    const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v) as [string, string][]).toString();
+    return request<{ items: AuditItem[]; more: boolean; actions: string[]; projects: { id: string; name: string }[] }>(
+      "GET", `/activity${q ? `?${q}` : ""}`);
+  },
+  setOncall: (projectId: string, userId: string | null) =>
+    request<{ user_id: string | null }>("PUT", `/projects/${projectId}/oncall`, { user_id: userId }),
+  teamThread: (projectId: string, messageId: string) =>
+    request<{ root: TeamMessage; items: TeamMessage[] }>("GET", `/projects/${projectId}/team/messages/${messageId}/thread`),
+  openDm: (projectId: string, userId: string) => request<TeamChannel>("POST", `/projects/${projectId}/team/dm`, { user_id: userId }),
+  teamTyping: (projectId: string, channelId: string, threadId?: string | null) =>
+    request<void>("POST", `/projects/${projectId}/team/channels/${channelId}/typing`, { thread_id: threadId ?? null }),
+  presence: (projectId: string) => request<string[]>("GET", `/projects/${projectId}/team/presence`),
   changePassword: (current_password: string, new_password: string) =>
     request<TokenResponse>("POST", "/auth/change-password", { current_password, new_password }),
   changeEmail: (new_email: string, password: string) =>
@@ -1227,7 +1269,7 @@ export const api = {
     request<{ items: TeamMessage[]; more: boolean }>(
       "GET", `/projects/${projectId}/team/channels/${channelId}/messages${before ? `?before=${before}` : ""}`),
   postTeamMessage: (projectId: string, channelId: string,
-                    body: { body: string; mentions: string[]; reply_to?: string | null; attachment_ids?: string[] }) =>
+                    body: { body: string; mentions: string[]; reply_to?: string | null; attachment_ids?: string[]; thread_id?: string | null }) =>
     request<TeamMessage>("POST", `/projects/${projectId}/team/channels/${channelId}/messages`, body),
   editTeamMessage: (projectId: string, messageId: string, body: string) =>
     request<TeamMessage>("PATCH", `/projects/${projectId}/team/messages/${messageId}`, { body }),

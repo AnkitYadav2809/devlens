@@ -24,6 +24,12 @@ class ProjectResponse(BaseModel):
     created_at: datetime
     # Whether members' AI tools may read this project over MCP.
     mcp_enabled: bool = False
+    # Who's paged when an incident opens.
+    oncall_user_id: str | None = None
+
+
+class OncallIn(BaseModel):
+    user_id: str | None = Field(default=None, max_length=36)
 
 
 class MemberResponse(BaseModel):
@@ -84,7 +90,8 @@ async def list_projects(user: CurrentUser = Depends(get_current_user)) -> list[P
             .order_by(Project.created_at.desc())
         )
         return [
-            ProjectResponse(id=p.id, name=p.name, role=role, created_at=p.created_at, mcp_enabled=p.mcp_enabled)
+            ProjectResponse(id=p.id, name=p.name, role=role, created_at=p.created_at, mcp_enabled=p.mcp_enabled,
+                            oncall_user_id=p.oncall_user_id)
             for p, role in rows
         ]
 
@@ -113,7 +120,7 @@ async def rename_project(
         _audit(session, project_id, user.id, "project_renamed")
         await session.commit()
         return ProjectResponse(id=project.id, name=project.name, role="admin", created_at=project.created_at,
-                               mcp_enabled=project.mcp_enabled)
+                               mcp_enabled=project.mcp_enabled, oncall_user_id=project.oncall_user_id)
 
 
 @router.delete("/{project_id}", status_code=204)
@@ -248,3 +255,17 @@ async def list_audit_events(
             )
             for e, email in rows
         ]
+
+
+@router.put("/{project_id}/oncall", response_model=OncallIn)
+async def set_oncall(project_id: str, body: OncallIn, user: CurrentUser = Depends(get_current_user)) -> OncallIn:
+    """Admins pick who's paged when an incident opens (or nobody)."""
+    await require_project_access(user_id=user.id, project_id=project_id, min_role="admin")
+    async with SessionLocal() as session:
+        if body.user_id and not await session.get(ProjectMember, (project_id, body.user_id)):
+            raise HTTPException(status_code=422, detail="Pick someone in this project.")
+        project = await session.get(Project, project_id)
+        project.oncall_user_id = body.user_id
+        _audit(session, project_id, user.id, "oncall_changed", oncall_user_id=body.user_id)
+        await session.commit()
+    return OncallIn(user_id=body.user_id)

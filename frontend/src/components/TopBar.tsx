@@ -1,9 +1,10 @@
-import { BarChart3, FolderOpen, LogOut, Monitor, Moon, Sun, UserRound } from "lucide-react";
+import { BarChart3, Compass, FolderOpen, LogOut, Monitor, Moon, Search, Sun, UserRound } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 
 import { useAuth } from "../auth";
 import { useTheme, type Theme } from "../theme";
+import CommandPalette from "./CommandPalette";
 import SystemBanner from "./SystemBanner";
 import NotificationBell from "./NotificationBell";
 import { Avatar, LogoMark } from "./ui";
@@ -71,6 +72,15 @@ function UserMenu() {
           >
             <UserRound size={15} /> Profile & settings
           </button>
+          <button
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              window.dispatchEvent(new Event("devlens-tour"));
+            }}
+          >
+            <Compass size={15} /> Take the tour
+          </button>
           <button role="menuitem" onClick={logout}>
             <LogOut size={15} /> Sign out
           </button>
@@ -92,6 +102,9 @@ export default function TopBar({ children }: { children?: ReactNode }) {
         {children}
       </div>
       <div className="topbar-right">
+        <button className="topbar-search" onClick={() => window.dispatchEvent(new Event("devlens-search"))} aria-label="Search">
+          <Search size={15} /> <span>Search</span> <kbd>Ctrl K</kbd>
+        </button>
         <nav className="topnav" aria-label="Main">
           <NavLink to="/" end>
             <FolderOpen size={15} /> <span>Projects</span>
@@ -105,6 +118,7 @@ export default function TopBar({ children }: { children?: ReactNode }) {
       </div>
     </header>
     <SystemBanner />
+    <CommandPalette />
     </>
   );
 }

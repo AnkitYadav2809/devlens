@@ -1,5 +1,5 @@
 import {
-  ArrowDown, AtSign, Bot, Check, CheckCircle2, CornerUpLeft, Download, FileText, Hash, ListPlus, ListTodo, Loader2, Paperclip, Pencil, Plus, Send, ShieldCheck, SmilePlus, Trash2, X,
+  ArrowDown, AtSign, Bot, Check, CheckCircle2, CornerUpLeft, Download, FileText, Hash, ListPlus, ListTodo, Loader2, MessageSquareText, Paperclip, Pencil, Plus, Send, ShieldCheck, Siren, SmilePlus, Trash2, X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -224,9 +224,11 @@ function ActionCard({ projectId, message, canAct }: { projectId: string; message
   );
 }
 
-function Message({ projectId, m, compact, me, role, members, onReply, onTask, onError }: {
+function Message({ projectId, m, compact, me, role, members, onReply, onTask, onError, onThread }: {
   projectId: string; m: TeamMessage; compact: boolean; me: string; role: Role; members: TeamMember[];
   onReply: (m: TeamMessage) => void; onTask: (m: TeamMessage) => void; onError: (text: string) => void;
+  /** Open this message's thread (not given inside a thread). */
+  onThread?: (m: TeamMessage) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(m.body);
@@ -322,11 +324,26 @@ function Message({ projectId, m, compact, me, role, members, onReply, onTask, on
             ))}
           </div>
         )}
+        {onThread && !m.thread_id && m.reply_count > 0 && (
+          <button className="team-thread-link" onClick={() => onThread(m)}>
+            <span className="team-thread-faces">
+              {m.thread_people.slice(0, 3).map((uid) => {
+                const person = members.find((x) => x.id === uid);
+                return person ? <Avatar key={uid} label={person.name} small /> : null;
+              })}
+            </span>
+            <strong>{m.reply_count} {m.reply_count === 1 ? "reply" : "replies"}</strong>
+            <span className="hint">Last reply {m.last_reply_at ? clock(m.last_reply_at) : ""}</span>
+          </button>
+        )}
       </div>
       {!editing && (
         <div className="team-msg-tools" role="toolbar" aria-label="Message actions">
           <button className="icon-btn" title="React" aria-label="React" onClick={() => setPicking((p) => !p)}><SmilePlus size={15} /></button>
-          <button className="icon-btn" title="Reply" aria-label="Reply" onClick={() => onReply(m)}><CornerUpLeft size={15} /></button>
+          <button className="icon-btn" title="Quote in a reply" aria-label="Quote in a reply" onClick={() => onReply(m)}><CornerUpLeft size={15} /></button>
+          {onThread && !m.thread_id && (
+            <button className="icon-btn" title="Reply in thread" aria-label="Reply in thread" onClick={() => onThread(m)}><MessageSquareText size={15} /></button>
+          )}
           {atLeast(role, "member") && m.user_id !== null && (
             <button className="icon-btn" title="Make it a task" aria-label="Make it a task" onClick={() => onTask(m)}><ListPlus size={15} /></button>
           )}
@@ -346,6 +363,130 @@ function Message({ projectId, m, compact, me, role, members, onReply, onTask, on
 }
 
 type Upload = { key: string; name: string; size: number; file?: TeamFile; error?: string };
+
+/** Who's typing where: "channel:thread" → user id → until when. */
+type Typing = Record<string, Record<string, number>>;
+
+function typingLine(where: Record<string, number> | undefined, members: TeamMember[], me: string) {
+  const now = Date.now();
+  const who = Object.entries(where ?? {}).filter(([uid, until]) => uid !== me && until > now)
+    .map(([uid]) => members.find((m) => m.id === uid)?.name).filter(Boolean) as string[];
+  if (!who.length) return null;
+  return `${who.length > 2 ? `${who.length} people are` : who.join(" and ") + (who.length > 1 ? " are" : " is")} typing…`;
+}
+
+/** Mentions in text typed by hand: "@Name" for anyone in the project, "@devlens" for the agent. */
+function mentionsIn(text: string, members: TeamMember[]) {
+  const lower = text.toLowerCase();
+  const ids = members.filter((m) => !m.agent && lower.includes(`@${m.name.toLowerCase()}`)).map((m) => m.id);
+  if (/(^|\s)@devlens\b/i.test(text)) ids.push("devlens");
+  return ids;
+}
+
+/** A thread beside the channel: the message that started it, its replies, and a reply box. */
+function ThreadPanel({ projectId, rootId, channelId, me, role, members, typing, onClose, onError }: {
+  projectId: string; rootId: string; channelId: string; me: string; role: Role; members: TeamMember[];
+  typing: Typing; onClose: () => void; onError: (text: string) => void;
+}) {
+  const [root, setRoot] = useState<TeamMessage | null>(null);
+  const [items, setItems] = useState<TeamMessage[]>([]);
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const scroller = useRef<HTMLDivElement>(null);
+  const lastTyping = useRef(0);
+
+  useEffect(() => {
+    setRoot(null);
+    api.teamThread(projectId, rootId).then((t) => { setRoot(t.root); setItems(t.items); }, (e) => onError((e as Error).message));
+  }, [projectId, rootId, onError]);
+
+  // Live: replies and edits arrive through the panel's window events.
+  useEffect(() => {
+    const on = (e: Event) => {
+      const { event, data } = (e as CustomEvent<{ event: string; data: TeamMessage }>).detail;
+      if (data.id === rootId) setRoot(data);
+      else if (data.thread_id === rootId) {
+        setItems((list) => event === "message"
+          ? (list.some((m) => m.id === data.id) ? list : [...list, data])
+          : list.map((m) => (m.id === data.id ? data : m)));
+      }
+    };
+    window.addEventListener("devlens-team-message", on);
+    return () => window.removeEventListener("devlens-team-message", on);
+  }, [rootId]);
+
+  useEffect(() => {
+    const el = scroller.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [items.length]);
+
+  const send = async () => {
+    if (!text.trim() || sending) return;
+    setSending(true);
+    try {
+      const msg = await api.postTeamMessage(projectId, channelId, { body: text.trim(), mentions: mentionsIn(text, members), thread_id: rootId });
+      setItems((list) => (list.some((m) => m.id === msg.id) ? list : [...list, msg]));
+      setText("");
+    } catch (err) {
+      onError((err as Error).message);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const who = typingLine(typing[`${channelId}:${rootId}`], members, me);
+  return (
+    <aside className="team-thread">
+      <header className="team-thread-head">
+        <MessageSquareText size={17} />
+        <strong className="grow">Thread</strong>
+        <button className="icon-btn" aria-label="Close thread" onClick={onClose}><X size={17} /></button>
+      </header>
+      <div className="team-thread-body" ref={scroller}>
+        {!root ? <p className="hint"><Loader2 size={14} className="spin" /> Loading…</p> : (
+          <>
+            <Message projectId={projectId} m={root} compact={false} me={me} role={role} members={members}
+              onReply={() => {}} onTask={() => {}} onError={onError} />
+            <div className="team-thread-count"><span>{items.length} {items.length === 1 ? "reply" : "replies"}</span></div>
+            {items.map((m, i) => {
+              const prev = items[i - 1];
+              const compact = !!prev && prev.user_id === m.user_id
+                && new Date(m.created_at ?? 0).getTime() - new Date(prev.created_at ?? 0).getTime() < GROUP_MINUTES * 60_000;
+              return <Message key={m.id} projectId={projectId} m={m} compact={compact} me={me} role={role} members={members}
+                onReply={() => {}} onTask={() => {}} onError={onError} />;
+            })}
+          </>
+        )}
+      </div>
+      <div className="team-typing">{who}</div>
+      <div className="team-composer thread">
+        <textarea rows={2} value={text} placeholder="Reply in thread… (@devlens to ask the agent)"
+          onChange={(e) => {
+            setText(e.target.value);
+            if (e.target.value.trim() && Date.now() - lastTyping.current > 3000) {
+              lastTyping.current = Date.now();
+              api.teamTyping(projectId, channelId, rootId).catch(() => {});
+            }
+          }}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} maxLength={8000} />
+        <div className="team-composer-bar">
+          <span className="hint team-composer-hint">Enter to send</span>
+          <button className="team-send" onClick={send} disabled={!text.trim() || sending} aria-label="Send reply">
+            {sending ? <Loader2 size={16} className="spin" /> : <Send size={16} />}
+          </button>
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+/** Slash commands: shortcuts to ask DevLens for the common things. */
+const COMMANDS: { cmd: string; text: string; hint: string }[] = [
+  { cmd: "/summary", text: "@devlens summarize this conversation: decisions, open questions and who's doing what", hint: "Summarize this conversation" },
+  { cmd: "/tasks", text: "@devlens turn this conversation into tasks for the right people", hint: "Turn the conversation into tasks" },
+  { cmd: "/changes", text: "@devlens what changed since yesterday?", hint: "What changed since yesterday" },
+  { cmd: "/status", text: "@devlens give a status update on open incidents, fixes and tasks", hint: "Status of incidents, fixes and tasks" },
+];
 
 /**
  * Team chat: channels, replies, reactions, files, @mentions (which notify), @devlens for
@@ -377,6 +518,11 @@ export default function TeamPanel({ projectId, projectName, role }: { projectId:
   const [sending, setSending] = useState(false);
   const [unseen, setUnseen] = useState(0);
   const [showTasks, setShowTasks] = useState(() => window.innerWidth > 1200);
+  const [online, setOnline] = useState<Set<string>>(new Set());
+  const [typing, setTyping] = useState<Typing>({});
+  const [, setTick] = useState(0);
+  const lastTyping = useRef(0);
+  const shownChannel = useRef<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -384,6 +530,7 @@ export default function TeamPanel({ projectId, projectName, role }: { projectId:
   const stick = useRef(true);
   current.current = channelId;
   const openTask = params.get("task");
+  const threadId = params.get("thread");
   const canAct = atLeast(role, "member");
 
   const setParam = useCallback((key: string, value: string | null) => {
@@ -451,6 +598,9 @@ export default function TeamPanel({ projectId, projectName, role }: { projectId:
     });
     loadLatest(channelId, false);
     if (params.get("channel") !== channelId) setParam("channel", channelId);
+    // A thread belongs to its channel: leaving the channel closes it (a link can open both at once).
+    if (shownChannel.current && shownChannel.current !== channelId) setParam("thread", null);
+    shownChannel.current = channelId;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, channelId]);
 
@@ -460,13 +610,23 @@ export default function TeamPanel({ projectId, projectName, role }: { projectId:
     let first = true;
     return onLive((ev) => {
       if (ev.event === "ready") {
+        api.presence(projectId).then((ids) => setOnline(new Set(ids)), () => {});
         if (!first) {
           loadChannels();
           if (current.current) loadLatest(current.current, true);
           setTaskVersion((v) => v + 1);
         }
         first = false;
+      } else if (ev.event === "typing") {
+        const key = `${ev.data.channel_id}:${ev.data.thread_id ?? ""}`;
+        setTyping((t) => ({ ...t, [key]: { ...(t[key] ?? {}), [ev.data.user_id]: Date.now() + 4500 } }));
+      } else if (ev.event === "message" && ev.data.thread_id) {
+        window.dispatchEvent(new CustomEvent("devlens-team-message", { detail: ev }));
+        const key = `${ev.data.channel_id}:${ev.data.thread_id}`;
+        if (ev.data.user_id) setTyping((t) => ({ ...t, [key]: { ...(t[key] ?? {}), [ev.data.user_id!]: 0 } }));
       } else if (ev.event === "message") {
+        const key = `${ev.data.channel_id}:`;
+        if (ev.data.user_id) setTyping((t) => ({ ...t, [key]: { ...(t[key] ?? {}), [ev.data.user_id!]: 0 } }));
         if (ev.data.channel_id === current.current) {
           stick.current = nearBottom() || ev.data.user_id === me;
           if (!stick.current) setUnseen((n) => n + 1);
@@ -476,6 +636,7 @@ export default function TeamPanel({ projectId, projectName, role }: { projectId:
           setChannels((list) => list.map((c) => (c.id === ev.data.channel_id ? { ...c, unread: c.unread + 1 } : c)));
         }
       } else if (ev.event === "message_updated") {
+        window.dispatchEvent(new CustomEvent("devlens-team-message", { detail: ev }));
         stick.current = false;
         setMessages((list) => list.map((m) => (m.id === ev.data.id ? ev.data : m)));
       } else if (ev.event === "channel") {
@@ -485,6 +646,14 @@ export default function TeamPanel({ projectId, projectName, role }: { projectId:
       }
     }, projectId);
   }, [projectId, me, loadChannels, loadLatest]);
+
+  // Who's around: refreshed every half minute; typing indicators fade on their own.
+  useEffect(() => {
+    const load = () => api.presence(projectId).then((ids) => setOnline(new Set(ids)), () => {});
+    const timer = window.setInterval(load, 30_000);
+    const fade = window.setInterval(() => setTick((n) => n + 1), 2000);
+    return () => { window.clearInterval(timer); window.clearInterval(fade); };
+  }, [projectId]);
 
   // Keep to the bottom when you're there (or just sent something); otherwise leave your place.
   useEffect(() => {
@@ -523,6 +692,10 @@ export default function TeamPanel({ projectId, projectName, role }: { projectId:
 
   const onType = (value: string, caret: number) => {
     setText(value);
+    if (value.trim() && channelId && Date.now() - lastTyping.current > 3000) {
+      lastTyping.current = Date.now();
+      api.teamTyping(projectId, channelId).catch(() => {});
+    }
     const before = value.slice(0, caret);
     const m = before.match(/(?:^|\s)@([\w.-]{0,30})$/);
     setPicker(m ? { query: m[1], at: caret - m[1].length - 1 } : null);
@@ -587,8 +760,17 @@ export default function TeamPanel({ projectId, projectName, role }: { projectId:
     }
   };
 
+  const slash = /^\/\w*$/.test(text) ? COMMANDS.filter((c) => c.cmd.startsWith(text.toLowerCase())) : [];
+  const runCommand = (c: (typeof COMMANDS)[number]) => {
+    setText(c.text);
+    requestAnimationFrame(() => box.current?.focus());
+  };
+
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (picker && matches.length && (e.key === "Enter" || e.key === "Tab")) {
+    if (slash.length && (e.key === "Enter" || e.key === "Tab")) {
+      e.preventDefault();
+      runCommand(slash[0]);
+    } else if (picker && matches.length && (e.key === "Enter" || e.key === "Tab")) {
       e.preventDefault();
       pick(matches[0]);
     } else if (e.key === "Escape") {
@@ -626,7 +808,25 @@ export default function TeamPanel({ projectId, projectName, role }: { projectId:
     }
   };
 
+  const openDm = async (userId: string) => {
+    try {
+      const c = await api.openDm(projectId, userId);
+      setChannels((list) => (list.some((x) => x.id === c.id) ? list : [...list, c]));
+      setChannelId(c.id);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+  const openThread = (m: TeamMessage) => setParam("thread", m.id);
+
   const channel = channels.find((c) => c.id === channelId);
+  const isDm = channel?.kind === "dm";
+  const dmPerson = isDm ? members.find((m) => m.id === channel?.dm_with) : undefined;
+  const rooms = channels.filter((c) => c.kind === "channel" && !c.incident_id);
+  const incidentRooms = channels.filter((c) => c.kind === "channel" && c.incident_id);
+  const dms = channels.filter((c) => c.kind === "dm");
+  const typingHere = typingLine(typing[`${channelId}:`], members, me);
+  const dot = (uid: string | null | undefined) => uid && online.has(uid) ? <span className="presence on" title="Online" /> : <span className="presence" title="Away" />;
   const last = messages[messages.length - 1];
   const waitingForAgent = !!last && last.mentions.includes("devlens") && last.user_id !== null;
   const firstUnread = readUpTo ? messages.find((m) => m.user_id !== me && (m.created_at ?? "") > readUpTo)?.id : undefined;
@@ -646,7 +846,7 @@ export default function TeamPanel({ projectId, projectName, role }: { projectId:
   };
 
   return (
-    <div className={`team ${showTasks ? "" : "no-tasks"}`}>
+    <div className={`team ${showTasks || threadId ? "" : "no-tasks"}`}>
       <nav className="team-channels" aria-label="Channels">
         <div className="team-workspace">
           <strong>{projectName}</strong>
@@ -658,7 +858,7 @@ export default function TeamPanel({ projectId, projectName, role }: { projectId:
             <button className="icon-btn" title="New channel" aria-label="New channel" onClick={() => setNewChannel("")}><Plus size={15} /></button>
           )}
         </div>
-        {channels.map((c) => (
+        {rooms.map((c) => (
           <button key={c.id} className={`team-channel ${c.id === channelId ? "on" : ""} ${c.unread ? "has-unread" : ""}`}
             onClick={() => setChannelId(c.id)}>
             <Hash size={15} /> <span className="grow">{c.name}</span>
@@ -673,12 +873,37 @@ export default function TeamPanel({ projectId, projectName, role }: { projectId:
               onKeyDown={(e) => { if (e.key === "Enter") addChannel(); if (e.key === "Escape") setNewChannel(null); }} />
           </div>
         )}
-        <div className="team-section"><span>People</span></div>
+        {incidentRooms.length > 0 && (
+          <>
+            <div className="team-section"><span>Incident rooms</span></div>
+            {incidentRooms.map((c) => (
+              <button key={c.id} className={`team-channel incident ${c.id === channelId ? "on" : ""} ${c.unread ? "has-unread" : ""}`}
+                onClick={() => setChannelId(c.id)}>
+                <Siren size={15} /> <span className="grow">{c.name}</span>
+                {c.unread > 0 && <span className="team-unread">{c.unread}</span>}
+              </button>
+            ))}
+          </>
+        )}
+        <div className="team-section"><span>Direct messages</span></div>
+        {dms.map((c) => (
+          <button key={c.id} className={`team-channel dm ${c.id === channelId ? "on" : ""} ${c.unread ? "has-unread" : ""}`}
+            onClick={() => setChannelId(c.id)}>
+            <span className="avatar-wrap"><Avatar label={c.name} small />{dot(c.dm_with)}</span>
+            <span className="grow">{c.name}</span>
+            {c.unread > 0 && <span className="team-unread">{c.unread}</span>}
+          </button>
+        ))}
+        {dms.length === 0 && <p className="hint team-dm-hint">Pick someone below to message them directly.</p>}
+        <div className="team-section"><span>People</span><span className="team-online">{online.size} online</span></div>
         <ul className="team-people">
           {people.map((m) => (
-            <li key={m.id} title={m.email}>
-              <Avatar label={m.name} small /> <span className="grow">{m.name}{m.id === me && <span className="hint"> you</span>}</span>
-              {m.role === "admin" && <span className="team-role">admin</span>}
+            <li key={m.id} title={m.id === me ? m.email : `Message ${m.name} · ${m.email ?? ""}`}>
+              <button className="team-person" onClick={() => m.id !== me && openDm(m.id)} disabled={m.id === me}>
+                <span className="avatar-wrap"><Avatar label={m.name} small />{dot(m.id === me ? me : m.id)}</span>
+                <span className="grow">{m.name}{m.id === me && <span className="hint"> you</span>}</span>
+                {m.role === "admin" && <span className="team-role">admin</span>}
+              </button>
             </li>
           ))}
           <li className="team-agent-row" title="Mention @devlens in any channel">
@@ -693,10 +918,16 @@ export default function TeamPanel({ projectId, projectName, role }: { projectId:
         onDragLeave={(e) => { if (e.currentTarget === e.target) setDragging(false); }}
         onDrop={onDrop}>
         <header className="team-head">
-          <span className="team-head-icon"><Hash size={18} /></span>
+          {isDm ? (
+            <span className="avatar-wrap lg"><Avatar label={channel?.name ?? "?"} />{dot(channel?.dm_with)}</span>
+          ) : (
+            <span className={`team-head-icon ${channel?.incident_id ? "incident" : ""}`}>{channel?.incident_id ? <Siren size={18} /> : <Hash size={18} />}</span>
+          )}
           <div className="team-head-text">
             <strong>{channel?.name ?? "…"}</strong>
-            {channel?.topic && <span className="hint"><Redacted text={channel.topic} /></span>}
+            {isDm ? <span className="hint">{channel?.dm_with && online.has(channel.dm_with) ? "Online" : "Away"} · only the two of you see this</span>
+              : channel?.topic && <span className="hint"><Redacted text={channel.topic} /></span>}
+            {channel?.incident_id && <Link className="small" to={`../incidents/${channel.incident_id}`}>Open the incident timeline</Link>}
           </div>
           <div className="team-stack" title={people.map((p) => p.name).join(", ")}>
             {people.slice(0, 4).map((p) => <Avatar key={p.id} label={p.name} small />)}
@@ -717,9 +948,10 @@ export default function TeamPanel({ projectId, projectName, role }: { projectId:
           )}
           {messages.length === 0 && !more && (
             <div className="team-welcome">
-              <span className="team-welcome-icon"><Hash size={30} /></span>
-              <h2>Welcome to #{channel?.name ?? "general"}</h2>
-              <p>This is the start of the channel. Share an update or a file, mention a teammate, or ask DevLens.</p>
+              {isDm ? <Avatar label={channel?.name ?? "?"} /> : <span className="team-welcome-icon"><Hash size={30} /></span>}
+              <h2>{isDm ? `This is your conversation with ${dmPerson?.name ?? channel?.name}` : `Welcome to #${channel?.name ?? "general"}`}</h2>
+              <p>{isDm ? "Only the two of you can see it. Share an update or a file, or ask DevLens."
+                : "This is the start of the channel. Share an update or a file, mention a teammate, or ask DevLens."}</p>
               <div className="team-welcome-tips">
                 <button className="team-tip" onClick={() => insert("@")}><AtSign size={16} /> Mention a teammate</button>
                 <button className="team-tip" onClick={() => fileInput.current?.click()}><Paperclip size={16} /> Share a file</button>
@@ -739,7 +971,8 @@ export default function TeamPanel({ projectId, projectName, role }: { projectId:
                 {newDay && <div className="team-day"><span>{dayLabel(m.created_at)}</span></div>}
                 {m.id === firstUnread && <div className="team-new"><span>New</span></div>}
                 <Message projectId={projectId} m={m} compact={compact} me={me} role={role} members={members}
-                  onReply={(x) => { setReplyTo(x); box.current?.focus(); }} onTask={setTaskFrom} onError={setError} />
+                  onReply={(x) => { setReplyTo(x); box.current?.focus(); }} onTask={setTaskFrom} onError={setError}
+                  onThread={openThread} />
               </div>
             );
           })}
@@ -747,6 +980,7 @@ export default function TeamPanel({ projectId, projectName, role }: { projectId:
             <p className="hint row" style={{ gap: "0.4rem" }}><Loader2 size={13} className="spin" /> DevLens is reading the conversation…</p>
           )}
         </div>
+        <div className="team-typing">{typingHere}</div>
         {unseen > 0 && (
           <button className="team-unseen" onClick={toBottom}><ArrowDown size={14} /> {unseen} new message{unseen > 1 ? "s" : ""}</button>
         )}
@@ -773,6 +1007,17 @@ export default function TeamPanel({ projectId, projectName, role }: { projectId:
           </div>
         )}
         <div className="team-composer">
+          {slash.length > 0 && (
+            <ul className="team-picker" role="listbox">
+              {slash.map((c, i) => (
+                <li key={c.cmd}>
+                  <button className={i === 0 ? "on" : ""} onMouseDown={(e) => { e.preventDefault(); runCommand(c); }}>
+                    <Bot size={13} /> <strong>{c.cmd}</strong> <span className="hint">{c.hint}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
           {picker && matches.length > 0 && (
             <ul className="team-picker" role="listbox">
               {matches.map((m, i) => (
@@ -789,7 +1034,7 @@ export default function TeamPanel({ projectId, projectName, role }: { projectId:
             ref={box}
             rows={2}
             value={text}
-            placeholder={`Message #${channel?.name ?? ""}`}
+            placeholder={isDm ? `Message ${channel?.name ?? ""}` : `Message #${channel?.name ?? ""} · type / for DevLens commands`}
             onChange={(e) => onType(e.target.value, e.target.selectionStart)}
             onKeyDown={onKey}
             onPaste={onPaste}
@@ -818,7 +1063,10 @@ export default function TeamPanel({ projectId, projectName, role }: { projectId:
         </p>
       </section>
 
-      {showTasks && (
+      {threadId && channelId ? (
+        <ThreadPanel projectId={projectId} rootId={threadId} channelId={channelId} me={me} role={role} members={members}
+          typing={typing} onClose={() => setParam("thread", null)} onError={setError} />
+      ) : showTasks && (
         <TeamTasks projectId={projectId} role={role} me={me} members={members} version={taskVersion}
           onOpen={(id) => setParam("task", id)} />
       )}
