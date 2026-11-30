@@ -63,11 +63,14 @@ class UserResponse(BaseModel):
     id: str
     email: str
     display_name: str | None = None
+    email_notifications: bool = True
     created_at: datetime | None = None
 
 
 class ProfileUpdate(BaseModel):
+    """Only the fields sent are changed."""
     display_name: str | None = Field(default=None, max_length=100)
+    email_notifications: bool | None = None
 
 
 class PasswordChange(BaseModel):
@@ -178,7 +181,8 @@ async def logout(response: Response, devlens_refresh: str | None = Cookie(defaul
 
 
 def _profile(u: User) -> UserResponse:
-    return UserResponse(id=u.id, email=u.email, display_name=u.display_name, created_at=u.created_at)
+    return UserResponse(id=u.id, email=u.email, display_name=u.display_name,
+                        email_notifications=u.email_notifications, created_at=u.created_at)
 
 
 async def _check_password(user_id: str, password: str) -> User:
@@ -199,7 +203,10 @@ async def me(user: CurrentUser = Depends(get_current_user)) -> UserResponse:
 async def update_profile(body: ProfileUpdate, user: CurrentUser = Depends(get_current_user)) -> UserResponse:
     async with SessionLocal() as session:
         account = await session.get(User, user.id)
-        account.display_name = " ".join((body.display_name or "").split()) or None
+        if "display_name" in body.model_fields_set:
+            account.display_name = " ".join((body.display_name or "").split()) or None
+        if body.email_notifications is not None:
+            account.email_notifications = body.email_notifications
         await session.commit()
         return _profile(account)
 

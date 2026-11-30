@@ -21,7 +21,7 @@ from app.db.session import engine
 from app.digests import service as digests
 from app.fixes import service as fixes
 from app.learning import regressions
-from app.team import agent as team_agent_service, service as team_service
+from app.team import agent as team_agent_service, tasks as team_tasks
 from app.evals import service as evals
 from app.incidents import service as incidents
 from app.postmortems import service as postmortems
@@ -107,7 +107,7 @@ async def team_agent(ctx: dict, message_id: str) -> None:
 
 
 async def task_reminders(ctx: dict) -> None:
-    await team_service.remind_due()
+    await team_tasks.remind_due()
 
 
 async def regression_check(ctx: dict) -> None:

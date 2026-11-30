@@ -163,6 +163,9 @@ async def run_retention(saver: AsyncPostgresSaver) -> None:
     await send_budget_alerts()
     await queue_weekly()
     await purge_old_notifications()
+    from app.team.service import purge_unattached
+
+    await purge_unattached()
     threads = await sweep_checkpoints(saver)
     logger.info(
         "Retention: removed %d expired imports, %d expired links, %d checkpoint threads", imports, links, threads

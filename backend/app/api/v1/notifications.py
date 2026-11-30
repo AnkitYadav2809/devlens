@@ -1,6 +1,4 @@
 """Your notifications: list, mark read, and a live stream for the bell."""
-import asyncio
-import json
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Query
@@ -8,13 +6,14 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select, update
 
 from app.auth.dependencies import CurrentUser, get_current_user
-from app.core.rate_limit import get_redis
+from app.core import live
 from app.db.models import Notification
 from app.db.session import SessionLocal
 from app.notifications import service
+from app.projects.service import require_project_access
+from app.team import service as team
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
-KEEPALIVE_SECONDS = 20
 
 
 @router.get("")
@@ -48,23 +47,12 @@ async def mark_all_read(user: CurrentUser = Depends(get_current_user)) -> None:
 
 
 @router.get("/stream")
-async def stream(user: CurrentUser = Depends(get_current_user)) -> StreamingResponse:
-    """Server-sent events: one "notification" event per new notification, keep-alives between."""
-    async def events():
-        pubsub = get_redis().pubsub()
-        await pubsub.subscribe(service.channel(user.id))
-        try:
-            while True:
-                message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=KEEPALIVE_SECONDS)
-                if message is None:
-                    yield ": keep-alive\n\n"
-                    continue
-                data = message["data"].decode() if isinstance(message["data"], bytes) else message["data"]
-                yield f"event: notification\ndata: {json.dumps(json.loads(data))}\n\n"
-                await asyncio.sleep(0)
-        finally:
-            await pubsub.unsubscribe()
-            await pubsub.aclose()
-
-    return StreamingResponse(events(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+async def stream(project_id: str | None = Query(default=None, max_length=36),
+                 user: CurrentUser = Depends(get_current_user)) -> StreamingResponse:
+    """Server-sent events: "ready" on connect, a "notification" per new notification, and, with
+    project_id, that project's team chat and task events (message, message_updated, channel, task)."""
+    channels = {service.channel(user.id): lambda item: ("notification", item)}
+    if project_id:
+        await require_project_access(user_id=user.id, project_id=project_id)
+        channels[team.live_channel(project_id)] = lambda item: (item["event"], item["data"])
+    return live.stream_response(live.follow(channels))

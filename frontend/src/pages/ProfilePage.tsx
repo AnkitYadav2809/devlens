@@ -1,4 +1,4 @@
-import { Check, Copy, KeyRound, LogOut, Mail, Plug, Plus, Trash2, UserRound } from "lucide-react";
+import { Bell, Check, Copy, KeyRound, LogOut, Mail, Plug, Plus, Trash2, UserRound } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
@@ -77,6 +77,32 @@ function ProfileSection() {
           Save
         </button>
       </form>
+      {feedback}
+    </Section>
+  );
+}
+
+function NotificationSection() {
+  const { user, setUser } = useAuth();
+  const on = user?.email_notifications ?? true;
+  const { busy, run, feedback } = useAction();
+  const toggle = () =>
+    run(async () => {
+      setUser(await api.setEmailNotifications(!on));
+      return !on ? "You'll get emails for what needs you." : "No more notification emails. The bell still shows everything.";
+    });
+  return (
+    <Section icon={<Bell size={17} />} title="Notifications"
+      hint="Everything shows in the bell. Emails are only for what needs you: a task assigned or waiting for your review, an approval, a fix ready, a failed deploy, a regression, a critical incident.">
+      <label className={`option-toggle ${on ? "on" : ""}`}>
+        <input type="checkbox" role="switch" checked={on} disabled={busy} onChange={toggle} />
+        <span className="option-switch" aria-hidden="true" />
+        <span className="option-text">
+          <span className="option-title">Email me notifications</span>
+          <span className="hint">{on ? `Sent to ${user?.email}.` : "Off: you'll only see them in the bell."}</span>
+        </span>
+      </label>
+      <p className="hint">Account emails (password resets, email changes) and invites always go out. Weekly digests have their own setting in each project.</p>
       {feedback}
     </Section>
   );
@@ -394,6 +420,7 @@ export default function ProfilePage() {
         <PageHeader title="Profile & settings" description="Your account, security and email preferences." />
         <div className="stack" style={{ gap: "1rem" }}>
           <ProfileSection />
+          <NotificationSection />
           <ProjectsSection />
           <EmailSection />
           <PasswordSection />

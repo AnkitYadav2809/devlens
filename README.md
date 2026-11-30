@@ -718,7 +718,7 @@ python -m spacy download en_core_web_lg     # Presidio's default NLP model
 cp .env.example .env                        # then set JWT_SECRET (command is in the file)
 
 pytest
-uvicorn app.main:app --reload --no-access-log   # applies migrations on startup
+uvicorn app.main:app --reload --no-access-log --timeout-graceful-shutdown 3   # applies migrations on startup; open live streams don't hold up a reload
 arq app.worker.WorkerSettings --watch app       # in a second terminal: background jobs
 
 cd ../frontend

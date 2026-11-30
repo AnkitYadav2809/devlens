@@ -29,7 +29,7 @@ from app.db.session import SessionLocal
 from app.knowledge.retrieval import fit_to_context, retrieve_project_evidence
 from app.notifications.service import members, notify
 from app.privacy.project import sanitize_project_text
-from app.team import service as team
+from app.team import service as team, tasks as team_tasks
 
 logger = logging.getLogger("devlens")
 
@@ -147,7 +147,8 @@ async def respond(message_id: str) -> None:
             return
         project_id = msg.project_id
         recent = list((await session.scalars(
-            select(TeamMessage).where(TeamMessage.channel_id == msg.channel_id, TeamMessage.created_at <= msg.created_at)
+            select(TeamMessage).where(TeamMessage.channel_id == msg.channel_id, TeamMessage.created_at <= msg.created_at,
+                                      TeamMessage.deleted_at.is_(None))
             .order_by(TeamMessage.created_at.desc()).limit(HISTORY))).all())[::-1]
         open_incidents = list((await session.scalars(
             select(Incident).where(Incident.project_id == project_id, Incident.status == "open")
@@ -157,7 +158,7 @@ async def respond(message_id: str) -> None:
                                         ActionRequest.status.in_(("drafting", "pending", "approved", "done")))
             .order_by(ActionRequest.created_at.desc()).limit(8))).all())
         open_tasks = list((await session.scalars(
-            select(Task).where(Task.project_id == project_id, Task.status == "open")
+            select(Task).where(Task.project_id == project_id, Task.status.in_(team_tasks.ACTIVE))
             .order_by(Task.due_date.asc().nulls_last()).limit(15))).all())
 
     names = await team.member_names(project_id)
@@ -168,7 +169,8 @@ async def respond(message_id: str) -> None:
         return await sanitize_project_text(project_id, hide_names(text, names, handles))
 
     conversation = "\n".join([
-        f"{'DevLens' if m.user_id is None else handles.get(m.user_id, 'Someone')}: {await clean(m.body)}" for m in recent])
+        f"{'DevLens' if m.user_id is None else handles.get(m.user_id, 'Someone')}: {await clean(m.body) or '(shared a file)'}"
+        for m in recent])
     incidents_text = "\n".join(f"{label}: [{i.severity or 'no severity'}] {await clean(i.title)}" for label, i in labels.items()) or "none"
     fixes_text = "\n".join(f"- {await clean(f.payload.get('title') or 'drafting')} ({f.status}, {(f.result or {}).get('stage') or ''})"
                            for f in fixes) or "none"
@@ -224,7 +226,7 @@ async def carry_out(project_id: str, message_id: str, user_id: str, confirm: boo
     p = action["params"]
     try:
         if action["type"] == "assign_task":
-            task = await team.create_task(project_id, user_id, title=p["title"], assignee_id=p["assignee_id"],
+            task = await team_tasks.create_task(project_id, user_id, title=p["title"], assignee_id=p["assignee_id"],
                                           due=date.fromisoformat(p["due"]) if p.get("due") else None,
                                           source_kind="team_message", source_id=message_id)
             result = {"task_id": task["id"], "text": f"Assigned to {task['assignee']}"}

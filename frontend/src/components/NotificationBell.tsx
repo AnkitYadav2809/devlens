@@ -1,10 +1,22 @@
 import { Bell, CheckCheck } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { api, type AppNotification } from "../api";
+import { onLive } from "../live";
 
-const RECONNECT_MS = 5_000;
+const TABS_CHANNEL = "devlens-notifications";
+
+/** Tell the app's other tabs that what's read changed. */
+function tellOtherTabs() {
+  try {
+    const channel = new BroadcastChannel(TABS_CHANNEL);
+    channel.postMessage("changed");
+    channel.close();
+  } catch {
+    /* not supported */
+  }
+}
 
 function ago(iso: string | null) {
   if (!iso) return "";
@@ -26,33 +38,45 @@ export default function NotificationBell() {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
+  // The server's list is the truth; reload it whenever we might have missed something.
+  const reload = useCallback(() => {
     api.notifications().then((r) => {
       setItems(r.items);
       setUnread(r.unread);
     }, () => {});
-    // Live: follow the stream, and come back after a dropped connection.
-    const controller = new AbortController();
-    let timer: number | undefined;
-    const follow = async () => {
-      try {
-        for await (const ev of api.notificationStream(controller.signal)) {
-          if (ev.event === "notification") {
-            setItems((list) => [ev.data, ...list.filter((n) => n.id !== ev.data.id)].slice(0, 50));
-            setUnread((n) => n + 1);
-          }
-        }
-      } catch {
-        /* dropped */
-      }
-      if (!controller.signal.aborted) timer = window.setTimeout(follow, RECONNECT_MS);
-    };
-    follow();
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-    };
   }, []);
+
+  useEffect(() => {
+    reload();
+    // Live. Each (re)connect starts with "ready", and we reload then, so nothing sent while the
+    // connection was down (a network blip, a server restart) is lost.
+    const unsubscribe = onLive((ev) => {
+      if (ev.event === "ready") reload();
+      else if (ev.event === "notification") {
+        setItems((list) => [ev.data, ...list.filter((n) => n.id !== ev.data.id)].slice(0, 50));
+        setUnread((n) => n + 1);
+      }
+    });
+    // Back to this tab, or another tab read something: catch up.
+    const onVisible = () => document.visibilityState === "visible" && reload();
+    document.addEventListener("visibilitychange", onVisible);
+    let tabs: BroadcastChannel | null = null;
+    try {
+      tabs = new BroadcastChannel(TABS_CHANNEL);
+      tabs.onmessage = () => reload();
+    } catch {
+      /* older browsers: the visibility reload covers it */
+    }
+    return () => {
+      unsubscribe();
+      document.removeEventListener("visibilitychange", onVisible);
+      tabs?.close();
+    };
+  }, [reload]);
+
+  useEffect(() => {
+    if (open) reload();
+  }, [open, reload]);
 
   useEffect(() => {
     if (!open) return;
@@ -68,7 +92,7 @@ export default function NotificationBell() {
 
   const openOne = (n: AppNotification) => {
     if (!n.read) {
-      api.readNotification(n.id).catch(() => {});
+      api.readNotification(n.id).then(tellOtherTabs, () => {});
       setItems((list) => list.map((x) => (x.id === n.id ? { ...x, read: true } : x)));
       setUnread((c) => Math.max(0, c - 1));
     }
@@ -78,7 +102,7 @@ export default function NotificationBell() {
   };
 
   const readAll = () => {
-    api.readAllNotifications().catch(() => {});
+    api.readAllNotifications().then(tellOtherTabs, () => {});
     setItems((list) => list.map((x) => ({ ...x, read: true })));
     setUnread(0);
   };
@@ -105,7 +129,7 @@ export default function NotificationBell() {
             )}
           </div>
           {items.length === 0 ? (
-            <p className="hint bell-empty">Nothing yet. Fixes, approvals, deploys and incidents show up here.</p>
+            <p className="hint bell-empty">Nothing yet. Tasks, mentions, invites, fixes, approvals, deploys and incidents show up here.</p>
           ) : (
             <ul className="bell-list">
               {items.map((n) => (

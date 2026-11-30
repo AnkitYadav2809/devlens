@@ -1,23 +1,45 @@
-import { Bot, Check, CheckCircle2, Circle, Hash, Loader2, Plus, Send, UserPlus, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import {
+  ArrowDown, Bot, Check, CheckCircle2, CornerUpLeft, Download, FileText, Hash, ListPlus, Loader2, Paperclip, Pencil,
+  Plus, Send, SmilePlus, Trash2, X,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
-import { api, atLeast, type Role, type TeamChannel, type TeamMessage, type TeamTask } from "../api";
+import { api, atLeast, type Role, type TeamChannel, type TeamFile, type TeamMember, type TeamMessage } from "../api";
 import { useAuth } from "../auth";
+import { onLive } from "../live";
 import Redacted from "./Redacted";
-import { Alert } from "./ui";
+import TeamTasks, { NewTaskDialog, TaskDialog } from "./TeamTasks";
+import { Alert, Avatar } from "./ui";
 
-type Member = { id: string; name: string; agent?: boolean };
+const REACTIONS = ["👍", "✅", "👀", "🎉", "❤️", "😄"];
+const MAX_FILES = 5;
+const MAX_FILE_MB = 10;
+const GROUP_MINUTES = 5;
 
-function time(iso: string | null) {
+function clock(iso: string | null) {
+  return iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+}
+
+function dayLabel(iso: string | null) {
   if (!iso) return "";
   const d = new Date(iso);
-  const today = new Date().toDateString() === d.toDateString();
-  return today ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : d.toLocaleString([], { dateStyle: "short", timeStyle: "short" });
+  const now = new Date();
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (d.toDateString() === now.toDateString()) return "Today";
+  if (d.toDateString() === yesterday.toDateString()) return "Yesterday";
+  return d.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long", year: d.getFullYear() === now.getFullYear() ? undefined : "numeric" });
+}
+
+function size(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 /** Message text with @mentions highlighted and redactions marked. */
-function Body({ text, members }: { text: string; members: Member[] }) {
+function Body({ text, members }: { text: string; members: TeamMember[] }) {
   const names = members.map((m) => m.name).sort((a, b) => b.length - a.length);
   if (!names.length) return <Redacted text={text} />;
   const pattern = new RegExp(`(@(?:${names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")}))`, "gi");
@@ -31,6 +53,126 @@ function Body({ text, members }: { text: string; members: Member[] }) {
         ),
       )}
     </>
+  );
+}
+
+// Shared files need your sign-in, so they're fetched and shown from memory, once per file.
+const fileBlobs = new Map<string, Promise<Blob>>();
+function fileBlob(projectId: string, id: string) {
+  if (!fileBlobs.has(id)) {
+    const p = api.teamFile(projectId, id);
+    p.catch(() => fileBlobs.delete(id));
+    fileBlobs.set(id, p);
+  }
+  return fileBlobs.get(id)!;
+}
+const fileUrls = new Map<string, Promise<string>>();
+function fileUrl(projectId: string, id: string) {
+  if (!fileUrls.has(id)) {
+    const p = fileBlob(projectId, id).then((blob) => URL.createObjectURL(blob));
+    p.catch(() => fileUrls.delete(id));
+    fileUrls.set(id, p);
+  }
+  return fileUrls.get(id)!;
+}
+
+const PREVIEW_BYTES = 256 * 1024;
+
+function extension(name: string) {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(dot + 1).toUpperCase().slice(0, 5) : "FILE";
+}
+
+function kindLabel(file: TeamFile) {
+  if (file.content_type === "application/pdf") return "PDF document";
+  if (file.content_type.startsWith("text/")) {
+    const ext = extension(file.filename);
+    return ({ MD: "Markdown", LOG: "Log file", TXT: "Text", JSON: "JSON", CSV: "CSV", YAML: "YAML", YML: "YAML" } as Record<string, string>)[ext]
+      ?? `${ext} file`;
+  }
+  return `${extension(file.filename)} file`;
+}
+
+async function download(projectId: string, file: TeamFile) {
+  const a = document.createElement("a");
+  a.href = await fileUrl(projectId, file.id);
+  a.download = file.filename;
+  a.click();
+}
+
+/** A full-screen look at an image or a text file, over the chat. */
+function Viewer({ projectId, file, src, text, onClose }: {
+  projectId: string; file: TeamFile; src?: string; text?: string; onClose: () => void;
+}) {
+  useEffect(() => {
+    const esc = (e: globalThis.KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [onClose]);
+  return (
+    <div className="team-viewer" role="dialog" aria-modal="true" aria-label={file.filename} onClick={onClose}>
+      <div className="team-viewer-bar" onClick={(e) => e.stopPropagation()}>
+        <span className="grow team-file-name">{file.filename} <span className="hint">· {kindLabel(file)} · {size(file.size)}</span></span>
+        <button className="secondary small" onClick={() => download(projectId, file)}><Download size={14} /> Download</button>
+        <button className="icon-btn" aria-label="Close" onClick={onClose}><X size={18} /></button>
+      </div>
+      <div className="team-viewer-body" onClick={(e) => e.stopPropagation()}>
+        {src ? <img src={src} alt={file.filename} /> : <pre className="team-viewer-text"><Redacted text={text ?? ""} /></pre>}
+      </div>
+    </div>
+  );
+}
+
+function Attachment({ projectId, file }: { projectId: string; file: TeamFile }) {
+  const image = file.content_type.startsWith("image/");
+  const textual = file.content_type.startsWith("text/");
+  const [src, setSrc] = useState<string | null>(null);
+  const [text, setText] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (image) fileUrl(projectId, file.id).then(setSrc, () => setFailed(true));
+    else if (textual && file.size <= PREVIEW_BYTES) fileBlob(projectId, file.id).then((b) => b.text()).then(setText, () => setFailed(true));
+  }, [projectId, file.id, file.size, image, textual]);
+
+  if (image) {
+    return (
+      <>
+        <button className="team-image" onClick={() => src && setOpen(true)} title={`${file.filename} · ${size(file.size)}`}>
+          {src ? <img src={src} alt={file.filename} onLoad={() => window.dispatchEvent(new Event("devlens-team-media"))} />
+            : <span className="team-image-wait">{failed ? "Couldn't load the image" : <Loader2 size={16} className="spin" />}</span>}
+        </button>
+        {open && src && <Viewer projectId={projectId} file={file} src={src} onClose={() => setOpen(false)} />}
+      </>
+    );
+  }
+
+  const lines = text?.split("\n").filter((l) => l.trim()).slice(0, 5).join("\n");
+  return (
+    <div className={`team-file ${text !== null ? "with-preview" : ""}`}>
+      <div className="team-file-head">
+        <span className={`team-file-icon t-${extension(file.filename).toLowerCase()}`}>{extension(file.filename)}</span>
+        <span className="grow team-file-meta">
+          <span className="team-file-name" title={file.filename}>{file.filename}</span>
+          <span className="hint">{failed ? "Couldn't load it" : `${kindLabel(file)} · ${size(file.size)}`}</span>
+        </span>
+        <button className="icon-btn" title="Download" aria-label={`Download ${file.filename}`} onClick={() => download(projectId, file).catch(() => setFailed(true))}>
+          <Download size={15} />
+        </button>
+      </div>
+      {lines && (
+        <button className="team-file-preview" onClick={() => setOpen(true)} title="Open preview">
+          <pre><Redacted text={lines} /></pre>
+          <span className="team-file-open">Open preview</span>
+        </button>
+      )}
+      {file.content_type === "application/pdf" && (
+        <button className="link small team-file-pdf" onClick={async () => window.open(await fileUrl(projectId, file.id), "_blank", "noopener")}>
+          <FileText size={13} /> Open PDF
+        </button>
+      )}
+      {open && text !== null && <Viewer projectId={projectId} file={file} text={text} onClose={() => setOpen(false)} />}
+    </div>
   );
 }
 
@@ -83,186 +225,300 @@ function ActionCard({ projectId, message, canAct }: { projectId: string; message
   );
 }
 
-function AssignForm({ projectId, members, title, source, onDone }: {
-  projectId: string; members: Member[]; title: string; source?: { kind: string; id: string }; onDone: () => void;
+function Message({ projectId, m, compact, me, role, members, onReply, onTask, onError }: {
+  projectId: string; m: TeamMessage; compact: boolean; me: string; role: Role; members: TeamMember[];
+  onReply: (m: TeamMessage) => void; onTask: (m: TeamMessage) => void; onError: (text: string) => void;
 }) {
-  const people = members.filter((m) => !m.agent);
-  const [what, setWhat] = useState(title.slice(0, 300));
-  const [who, setWho] = useState(people[0]?.id ?? "");
-  const [due, setDue] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(m.body);
+  const [picking, setPicking] = useState(false);
+  const mine = m.user_id === me;
+  const names = useMemo(() => Object.fromEntries(members.map((x) => [x.id, x.id === me ? "You" : x.name])), [members, me]);
+
   const save = async () => {
     try {
-      await api.createTask(projectId, { title: what, assignee_id: who || null, due_date: due || null,
-        source_kind: source?.kind, source_id: source?.id });
-      onDone();
+      await api.editTeamMessage(projectId, m.id, draft);
+      setEditing(false);
     } catch (err) {
-      setError((err as Error).message);
+      onError((err as Error).message);
     }
   };
-  return (
-    <div className="team-assign stack">
-      <input value={what} onChange={(e) => setWhat(e.target.value)} placeholder="What needs doing" maxLength={300} />
-      <div className="row" style={{ gap: "0.4rem" }}>
-        <select value={who} onChange={(e) => setWho(e.target.value)} aria-label="Assignee">
-          {people.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-        </select>
-        <input type="date" value={due} onChange={(e) => setDue(e.target.value)} aria-label="Due date" />
-      </div>
-      {error && <Alert kind="error">{error}</Alert>}
-      <div className="row spread">
-        <button className="ghost" onClick={onDone}>Cancel</button>
-        <button onClick={save} disabled={what.trim().length < 3}><UserPlus size={14} /> Assign</button>
-      </div>
+  const remove = async () => {
+    if (!window.confirm("Delete this message? Its files are deleted too.")) return;
+    api.deleteTeamMessage(projectId, m.id).catch((err) => onError((err as Error).message));
+  };
+  const react = (emoji: string) => {
+    setPicking(false);
+    api.reactTeamMessage(projectId, m.id, emoji).catch((err) => onError((err as Error).message));
+  };
+
+  const side = mine ? "right" : "left";
+  const head = !compact && (
+    <div className="team-msg-head">
+      {!mine && <strong>{m.user_id === null ? "DevLens" : m.author}</strong>}
+      <span className="hint">{clock(m.created_at)}</span>
+      {m.edited_at && m.user_id !== null && !m.deleted && <span className="hint">· edited</span>}
     </div>
   );
-}
+  const avatar = !mine && (
+    <div className="team-msg-avatar">
+      {!compact && (m.user_id === null ? <span className="avatar sm agent-avatar"><Bot size={13} /></span> : <Avatar label={m.author} small />)}
+    </div>
+  );
 
-function Tasks({ projectId, members, canEdit, me }: { projectId: string; members: Member[]; canEdit: boolean; me: string }) {
-  const [scope, setScope] = useState<"mine" | "all">("mine");
-  const [tasks, setTasks] = useState<TeamTask[]>([]);
-  const [adding, setAdding] = useState(false);
-  const load = useCallback(() => {
-    api.tasks(projectId, scope === "mine").then(setTasks, () => {});
-  }, [projectId, scope]);
-  useEffect(load, [load]);
-  // Live task changes arrive as window events from the panel's stream.
-  useEffect(() => {
-    const on = (e: Event) => {
-      const t = (e as CustomEvent<TeamTask>).detail;
-      if (scope === "mine" && t.assignee_id !== me) {
-        setTasks((list) => list.filter((x) => x.id !== t.id));
-        return;
-      }
-      setTasks((list) => (t.status === "done" ? list.filter((x) => x.id !== t.id) : [t, ...list.filter((x) => x.id !== t.id)]));
-    };
-    window.addEventListener("devlens-task", on);
-    return () => window.removeEventListener("devlens-task", on);
-  }, [scope, me]);
-
-  const toggle = async (t: TeamTask) => {
-    await api.updateTask(projectId, t.id, { status: t.status === "open" ? "done" : "open" }).catch(() => {});
-  };
-  return (
-    <aside className="team-tasks stack">
-      <div className="row spread">
-        <h3>Tasks</h3>
-        <div className="segmented small">
-          <button className={scope === "mine" ? "on" : ""} onClick={() => setScope("mine")}>Mine</button>
-          <button className={scope === "all" ? "on" : ""} onClick={() => setScope("all")}>All</button>
+  if (m.deleted) {
+    return (
+      <article className={`team-msg ${side} deleted ${compact ? "compact" : ""}`}>
+        {avatar}
+        <div className="team-msg-main">
+          {head}
+          <div className="team-bubble deleted">Message deleted</div>
         </div>
-      </div>
-      {canEdit && !adding && <button className="secondary" onClick={() => setAdding(true)}><Plus size={14} /> Task</button>}
-      {adding && <AssignForm projectId={projectId} members={members} title="" onDone={() => { setAdding(false); load(); }} />}
-      {tasks.length === 0 ? (
-        <p className="hint">{scope === "mine" ? "Nothing assigned to you." : "No open tasks."}</p>
-      ) : (
-        <ul className="team-task-list">
-          {tasks.map((t) => (
-            <li key={t.id} className={t.overdue ? "overdue" : ""}>
-              <button className="icon-btn" aria-label={t.status === "open" ? "Mark done" : "Reopen"} onClick={() => toggle(t)} disabled={!canEdit}>
-                {t.status === "done" ? <CheckCircle2 size={16} /> : <Circle size={16} />}
+      </article>
+    );
+  }
+
+  return (
+    <article id={`msg-${m.id}`} className={`team-msg ${side} ${m.user_id === null ? "agent" : ""} ${compact ? "compact" : ""}`}>
+      {avatar}
+      <div className="team-msg-main">
+        {head}
+        {(m.body || m.reply || editing) && (
+          <div className={`team-bubble ${editing ? "editing" : ""}`}>
+            {m.reply && (
+              <a className="team-reply-quote" href={`#msg-${m.reply.id}`}>
+                <span className="team-reply-author"><CornerUpLeft size={11} /> {m.reply.author}</span>
+                <span className="team-reply-text"><Redacted text={m.reply.body} /></span>
+              </a>
+            )}
+            {editing ? (
+              <div className="team-edit stack">
+                <textarea autoFocus rows={Math.min(8, draft.split("\n").length + 1)} value={draft} maxLength={8000}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") setEditing(false);
+                    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); save(); }
+                  }} />
+                <span className="hint">Enter to save · Esc to cancel</span>
+              </div>
+            ) : (
+              m.body && <div className="team-msg-body"><Body text={m.body} members={members} /></div>
+            )}
+          </div>
+        )}
+        {m.attachments.length > 0 && (
+          <div className="team-files">
+            {m.attachments.map((f) => <Attachment key={f.id} projectId={projectId} file={f} />)}
+          </div>
+        )}
+        {m.action && <ActionCard projectId={projectId} message={m} canAct={atLeast(role, "member")} />}
+        {Object.keys(m.reactions).length > 0 && (
+          <div className="team-reactions">
+            {Object.entries(m.reactions).map(([emoji, who]) => (
+              <button key={emoji} className={`team-reaction ${who.includes(me) ? "on" : ""}`} onClick={() => react(emoji)}
+                title={who.map((id) => names[id] ?? "Former member").join(", ")}>
+                {emoji} {who.length}
               </button>
-              <span className="grow">
-                <span className="team-task-title"><Redacted text={t.title} /></span>
-                <span className="hint">
-                  {scope === "all" && (t.assignee ?? "Unassigned")}
-                  {t.due_date && `${scope === "all" ? " · " : ""}${t.overdue ? "overdue, " : "due "}${t.due_date}`}
-                </span>
-              </span>
-            </li>
-          ))}
-        </ul>
+            ))}
+          </div>
+        )}
+      </div>
+      {!editing && (
+        <div className="team-msg-tools" role="toolbar" aria-label="Message actions">
+          <button className="icon-btn" title="React" aria-label="React" onClick={() => setPicking((p) => !p)}><SmilePlus size={15} /></button>
+          <button className="icon-btn" title="Reply" aria-label="Reply" onClick={() => onReply(m)}><CornerUpLeft size={15} /></button>
+          {atLeast(role, "member") && m.user_id !== null && (
+            <button className="icon-btn" title="Make it a task" aria-label="Make it a task" onClick={() => onTask(m)}><ListPlus size={15} /></button>
+          )}
+          {mine && <button className="icon-btn" title="Edit" aria-label="Edit" onClick={() => { setDraft(m.body); setEditing(true); }}><Pencil size={15} /></button>}
+          {(mine || role === "admin") && !(m.action && ["pending", "running"].includes(m.action.status)) && (
+            <button className="icon-btn" title="Delete" aria-label="Delete" onClick={remove}><Trash2 size={15} /></button>
+          )}
+          {picking && (
+            <span className="team-emoji-picker">
+              {REACTIONS.map((e) => <button key={e} onClick={() => react(e)} aria-label={`React ${e}`}>{e}</button>)}
+            </span>
+          )}
+        </div>
       )}
-    </aside>
+    </article>
   );
 }
 
+type Upload = { key: string; name: string; size: number; file?: TeamFile; error?: string };
+
 /**
- * Team chat: channels, @mentions (which notify), @devlens for summaries, status and actions you
- * confirm, and tasks. Teammates' names stay readable; secrets and contact details are redacted.
+ * Team chat: channels, replies, reactions, files, @mentions (which notify), @devlens for
+ * summaries, status and actions you confirm, and tasks that whoever set them signs off.
+ * Teammates' names and emails stay readable; secrets are redacted, and DevLens's model only
+ * ever reads a copy without names or contact details.
  */
 export default function TeamPanel({ projectId, role }: { projectId: string; role: Role }) {
   const { user } = useAuth();
+  const me = user?.id ?? "";
   const [params, setParams] = useSearchParams();
   const [channels, setChannels] = useState<TeamChannel[]>([]);
   const [channelId, setChannelId] = useState<string | null>(params.get("channel"));
   const [messages, setMessages] = useState<TeamMessage[]>([]);
-  const [members, setMembers] = useState<Member[]>([]);
+  const [more, setMore] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [readUpTo, setReadUpTo] = useState<string | null>(null);
+  const [members, setMembers] = useState<TeamMember[]>([]);
   const [text, setText] = useState("");
   const [mentions, setMentions] = useState<string[]>([]);
   const [picker, setPicker] = useState<{ query: string; at: number } | null>(null);
-  const [assigning, setAssigning] = useState<TeamMessage | null>(null);
+  const [replyTo, setReplyTo] = useState<TeamMessage | null>(null);
+  const [uploads, setUploads] = useState<Upload[]>([]);
+  const [dragging, setDragging] = useState(false);
+  const [taskFrom, setTaskFrom] = useState<TeamMessage | null>(null);
+  const [taskVersion, setTaskVersion] = useState(0);
   const [newChannel, setNewChannel] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [unseen, setUnseen] = useState(0);
   const scroller = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const current = useRef<string | null>(null);
+  const stick = useRef(true);
   current.current = channelId;
+  const openTask = params.get("task");
   const canAct = atLeast(role, "member");
+
+  const setParam = useCallback((key: string, value: string | null) => {
+    setParams((p) => {
+      const next = new URLSearchParams(p);
+      if (value) next.set(key, value);
+      else next.delete(key);
+      return next;
+    }, { replace: true });
+  }, [setParams]);
+
+  const nearBottom = () => {
+    const el = scroller.current;
+    return !el || el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+  };
+  const toBottom = () => {
+    const el = scroller.current;
+    if (el) el.scrollTop = el.scrollHeight;
+    setUnseen(0);
+  };
+
+  const loadChannels = useCallback(() => {
+    api.teamChannels(projectId).then((list) => {
+      setChannels(list.map((c) => (c.id === current.current ? { ...c, unread: 0 } : c)));
+      setChannelId((id) => id ?? list[0]?.id ?? null);
+    }, (e) => setError((e as Error).message));
+  }, [projectId]);
 
   useEffect(() => {
     api.teamMembers(projectId).then(setMembers, () => {});
-    api.teamChannels(projectId).then((list) => {
-      setChannels(list);
-      setChannelId((id) => id ?? list[0]?.id ?? null);
+    loadChannels();
+  }, [projectId, loadChannels]);
+
+  // Follow a link to another channel (a mention notification) while already here.
+  useEffect(() => {
+    const wanted = params.get("channel");
+    if (wanted && wanted !== channelId) setChannelId(wanted);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params]);
+
+  const loadLatest = useCallback((id: string, merge: boolean) => {
+    api.teamMessages(projectId, id).then((page) => {
+      if (current.current !== id) return;
+      stick.current = !merge || nearBottom();
+      setMessages((list) => {
+        if (!merge) return page.items;
+        const byId = new Map(list.map((m) => [m.id, m]));
+        page.items.forEach((m) => byId.set(m.id, m));
+        return [...byId.values()].sort((a, b) => (a.created_at ?? "").localeCompare(b.created_at ?? ""));
+      });
+      if (!merge) setMore(page.more);
     }, (e) => setError((e as Error).message));
   }, [projectId]);
 
   useEffect(() => {
     if (!channelId) return;
     setMessages([]);
-    api.teamMessages(projectId, channelId).then(setMessages, (e) => setError((e as Error).message));
-    setChannels((list) => list.map((c) => (c.id === channelId ? { ...c, unread: 0 } : c)));
-    if (params.get("channel") !== channelId) setParams({ channel: channelId }, { replace: true });
+    setMore(false);
+    setReplyTo(null);
+    setUnseen(0);
+    // Where "new messages" start: what you'd read before opening the channel.
+    setChannels((list) => {
+      setReadUpTo(list.find((c) => c.id === channelId)?.last_read_at ?? null);
+      return list.map((c) => (c.id === channelId ? { ...c, unread: 0 } : c));
+    });
+    loadLatest(channelId, false);
+    if (params.get("channel") !== channelId) setParam("channel", channelId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, channelId]);
 
-  // Live: messages, edits (action cards), new channels, tasks.
+  // Live: messages, edits, reactions, deletes, new channels, tasks. Each (re)connect starts with
+  // "ready": reload then, so nothing sent while the connection was down is missed.
   useEffect(() => {
-    const controller = new AbortController();
-    let timer: number | undefined;
-    const follow = async () => {
-      try {
-        for await (const ev of api.teamStream(projectId, controller.signal)) {
-          if (ev.event === "message") {
-            if (ev.data.channel_id === current.current) {
-              setMessages((list) => (list.some((m) => m.id === ev.data.id) ? list : [...list, ev.data]));
-              api.readTeamChannel(projectId, ev.data.channel_id).catch(() => {});
-            } else if (ev.data.user_id !== user?.id) {
-              setChannels((list) => list.map((c) => (c.id === ev.data.channel_id ? { ...c, unread: c.unread + 1 } : c)));
-            }
-          } else if (ev.event === "message_updated") {
-            setMessages((list) => list.map((m) => (m.id === ev.data.id ? ev.data : m)));
-          } else if (ev.event === "channel") {
-            setChannels((list) => (list.some((c) => c.id === ev.data.id) ? list : [...list, ev.data]));
-          } else if (ev.event === "task") {
-            window.dispatchEvent(new CustomEvent("devlens-task", { detail: ev.data }));
-          }
+    let first = true;
+    return onLive((ev) => {
+      if (ev.event === "ready") {
+        if (!first) {
+          loadChannels();
+          if (current.current) loadLatest(current.current, true);
+          setTaskVersion((v) => v + 1);
         }
-      } catch {
-        /* dropped */
+        first = false;
+      } else if (ev.event === "message") {
+        if (ev.data.channel_id === current.current) {
+          stick.current = nearBottom() || ev.data.user_id === me;
+          if (!stick.current) setUnseen((n) => n + 1);
+          setMessages((list) => (list.some((m) => m.id === ev.data.id) ? list : [...list, ev.data]));
+          if (document.visibilityState === "visible") api.readTeamChannel(projectId, ev.data.channel_id).catch(() => {});
+        } else if (ev.data.user_id !== me) {
+          setChannels((list) => list.map((c) => (c.id === ev.data.channel_id ? { ...c, unread: c.unread + 1 } : c)));
+        }
+      } else if (ev.event === "message_updated") {
+        stick.current = false;
+        setMessages((list) => list.map((m) => (m.id === ev.data.id ? ev.data : m)));
+      } else if (ev.event === "channel") {
+        setChannels((list) => (list.some((c) => c.id === ev.data.id) ? list : [...list, ev.data]));
+      } else if (ev.event === "task") {
+        setTaskVersion((v) => v + 1);
       }
-      if (!controller.signal.aborted) timer = window.setTimeout(follow, 4000);
-    };
-    follow();
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-    };
-  }, [projectId, user?.id]);
+    }, projectId);
+  }, [projectId, me, loadChannels, loadLatest]);
 
+  // Keep to the bottom when you're there (or just sent something); otherwise leave your place.
   useEffect(() => {
-    const el = scroller.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (stick.current) toBottom();
   }, [messages]);
+  // Images arrive after the text and push it up: follow them down if we were at the bottom.
+  useEffect(() => {
+    const on = () => stick.current && toBottom();
+    window.addEventListener("devlens-team-media", on);
+    return () => window.removeEventListener("devlens-team-media", on);
+  }, []);
+
+  const loadOlder = async () => {
+    if (!channelId || !messages.length || loadingOlder) return;
+    setLoadingOlder(true);
+    const el = scroller.current;
+    const before = el ? el.scrollHeight - el.scrollTop : 0;
+    try {
+      const page = await api.teamMessages(projectId, channelId, messages[0].id);
+      stick.current = false;
+      setMessages((list) => [...page.items.filter((m) => !list.some((x) => x.id === m.id)), ...list]);
+      setMore(page.more);
+      requestAnimationFrame(() => { if (el) el.scrollTop = el.scrollHeight - before; });
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
 
   const matches = useMemo(() => {
     if (!picker) return [];
     const q = picker.query.toLowerCase();
-    return members.filter((m) => m.name.toLowerCase().includes(q)).slice(0, 6);
-  }, [picker, members]);
+    return members.filter((m) => m.id !== me && (m.name.toLowerCase().includes(q) || m.email?.toLowerCase().includes(q))).slice(0, 6);
+  }, [picker, members, me]);
 
   const onType = (value: string, caret: number) => {
     setText(value);
@@ -271,7 +527,7 @@ export default function TeamPanel({ projectId, role }: { projectId: string; role
     setPicker(m ? { query: m[1], at: caret - m[1].length - 1 } : null);
   };
 
-  const pick = (m: Member) => {
+  const pick = (m: TeamMember) => {
     if (!picker) return;
     const caret = box.current?.selectionStart ?? text.length;
     const next = `${text.slice(0, picker.at)}@${m.name} ${text.slice(caret)}`;
@@ -281,8 +537,30 @@ export default function TeamPanel({ projectId, role }: { projectId: string; role
     requestAnimationFrame(() => box.current?.focus());
   };
 
+  const addFiles = (files: FileList | File[]) => {
+    if (!channelId) return;
+    const list = Array.from(files);
+    const room = MAX_FILES - uploads.length;
+    if (list.length > room) setError(`Attach at most ${MAX_FILES} files to a message.`);
+    list.slice(0, Math.max(0, room)).forEach((file) => {
+      const key = `${file.name}-${file.size}-${Math.random()}`;
+      if (file.size > MAX_FILE_MB * 1024 * 1024) {
+        setUploads((u) => [...u, { key, name: file.name, size: file.size, error: `Over ${MAX_FILE_MB} MB` }]);
+        return;
+      }
+      setUploads((u) => [...u, { key, name: file.name || "pasted image", size: file.size }]);
+      api.uploadTeamFile(projectId, channelId, file).then(
+        (f) => setUploads((u) => u.map((x) => (x.key === key ? { ...x, file: f } : x))),
+        (err) => setUploads((u) => u.map((x) => (x.key === key ? { ...x, error: (err as Error).message } : x))),
+      );
+    });
+  };
+
+  const uploading = uploads.some((u) => !u.file && !u.error);
+  const ready = uploads.filter((u) => u.file).map((u) => u.file!.id);
+
   const send = async () => {
-    if (!channelId || !text.trim() || sending) return;
+    if (!channelId || (!text.trim() && !ready.length) || sending || uploading) return;
     // Keep only mentions still in the text; "@devlens" typed by hand counts too.
     const used = mentions.filter((id) => {
       const m = members.find((x) => x.id === id);
@@ -292,10 +570,15 @@ export default function TeamPanel({ projectId, role }: { projectId: string; role
     setSending(true);
     setError(null);
     try {
-      const msg = await api.postTeamMessage(projectId, channelId, text.trim(), used);
+      const msg = await api.postTeamMessage(projectId, channelId, {
+        body: text.trim(), mentions: used, reply_to: replyTo?.id ?? null, attachment_ids: ready,
+      });
+      stick.current = true;
       setMessages((list) => (list.some((m) => m.id === msg.id) ? list : [...list, msg]));
       setText("");
       setMentions([]);
+      setReplyTo(null);
+      setUploads([]);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -309,10 +592,25 @@ export default function TeamPanel({ projectId, role }: { projectId: string; role
       pick(matches[0]);
     } else if (e.key === "Escape") {
       setPicker(null);
+      setReplyTo(null);
     } else if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       send();
     }
+  };
+
+  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = Array.from(e.clipboardData.files);
+    if (files.length) {
+      e.preventDefault();
+      addFiles(files);
+    }
+  };
+
+  const onDrop = (e: DragEvent) => {
+    e.preventDefault();
+    setDragging(false);
+    if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files);
   };
 
   const addChannel = async () => {
@@ -328,15 +626,17 @@ export default function TeamPanel({ projectId, role }: { projectId: string; role
   };
 
   const channel = channels.find((c) => c.id === channelId);
-  const waitingForAgent = messages.length > 0 && messages[messages.length - 1].mentions.includes("devlens")
-    && messages[messages.length - 1].user_id !== null;
+  const last = messages[messages.length - 1];
+  const waitingForAgent = !!last && last.mentions.includes("devlens") && last.user_id !== null;
+  const firstUnread = readUpTo ? messages.find((m) => m.user_id !== me && (m.created_at ?? "") > readUpTo)?.id : undefined;
 
   return (
     <div className="team">
       <nav className="team-channels" aria-label="Channels">
         <h3>Channels</h3>
         {channels.map((c) => (
-          <button key={c.id} className={`team-channel ${c.id === channelId ? "on" : ""}`} onClick={() => setChannelId(c.id)}>
+          <button key={c.id} className={`team-channel ${c.id === channelId ? "on" : ""} ${c.unread ? "has-unread" : ""}`}
+            onClick={() => setChannelId(c.id)}>
             <Hash size={14} /> <span className="grow">{c.name}</span>
             {c.unread > 0 && <span className="team-unread">{c.unread}</span>}
           </button>
@@ -350,73 +650,133 @@ export default function TeamPanel({ projectId, role }: { projectId: string; role
             <span className="hint">Enter to create</span>
           </div>
         ))}
+        <h3 className="team-people-head">People</h3>
+        <ul className="team-people">
+          {members.filter((m) => !m.agent).map((m) => (
+            <li key={m.id} title={m.email}>
+              <Avatar label={m.name} small /> <span className="grow">{m.name}{m.id === me && " (you)"}</span>
+              {m.role === "admin" && <span className="hint">admin</span>}
+            </li>
+          ))}
+        </ul>
       </nav>
 
-      <section className="team-main">
+      <section className={`team-main ${dragging ? "dragging" : ""}`}
+        onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDragging(true); } }}
+        onDragLeave={(e) => { if (e.currentTarget === e.target) setDragging(false); }}
+        onDrop={onDrop}>
         <header className="team-head">
           <strong><Hash size={15} /> {channel?.name ?? "…"}</strong>
           {channel?.topic && <span className="hint"> · <Redacted text={channel.topic} /></span>}
         </header>
-        <div className="team-messages" ref={scroller}>
+        <div className="team-messages" ref={scroller} onScroll={() => {
+          stick.current = nearBottom();
+          if (stick.current && unseen) setUnseen(0);
+        }}>
+          {more && (
+            <button className="ghost small team-older" onClick={loadOlder} disabled={loadingOlder}>
+              {loadingOlder ? <Loader2 size={13} className="spin" /> : null} Load earlier messages
+            </button>
+          )}
           {messages.length === 0 && (
             <p className="hint team-empty">
-              No messages yet. Mention <span className="mention agent">@devlens</span> to ask for a summary, a status
-              update, or to open an incident or assign someone (you confirm before anything changes).
+              No messages yet. Share an update or a file, mention a teammate with @, or ask{" "}
+              <span className="mention agent">@devlens</span> for a summary, a status update, or to open an incident or
+              assign someone (you confirm before anything changes).
             </p>
           )}
-          {messages.map((m) => (
-            <article key={m.id} className={`team-msg ${m.user_id === null ? "agent" : ""} ${m.user_id === user?.id ? "mine" : ""}`}>
-              <div className="team-msg-head">
-                <strong>{m.user_id === null ? <><Bot size={13} /> DevLens</> : m.author}</strong>
-                <span className="hint">{time(m.created_at)}</span>
-                {canAct && m.user_id !== null && (
-                  <button className="link small team-msg-assign" onClick={() => setAssigning(m)}>
-                    <UserPlus size={12} /> Assign
-                  </button>
-                )}
+          {messages.map((m, i) => {
+            const prev = messages[i - 1];
+            const newDay = !prev || dayLabel(prev.created_at) !== dayLabel(m.created_at);
+            const compact = !newDay && !!prev && prev.user_id === m.user_id && !m.reply && !prev.deleted && !m.action
+              && new Date(m.created_at ?? 0).getTime() - new Date(prev.created_at ?? 0).getTime() < GROUP_MINUTES * 60_000;
+            return (
+              <div key={m.id}>
+                {newDay && <div className="team-day"><span>{dayLabel(m.created_at)}</span></div>}
+                {m.id === firstUnread && <div className="team-new"><span>New</span></div>}
+                <Message projectId={projectId} m={m} compact={compact} me={me} role={role} members={members}
+                  onReply={(x) => { setReplyTo(x); box.current?.focus(); }} onTask={setTaskFrom} onError={setError} />
               </div>
-              <div className="team-msg-body"><Body text={m.body} members={members} /></div>
-              {m.action && <ActionCard projectId={projectId} message={m} canAct={canAct} />}
-              {assigning?.id === m.id && (
-                <AssignForm projectId={projectId} members={members} title={m.body} source={{ kind: "team_message", id: m.id }}
-                  onDone={() => setAssigning(null)} />
-              )}
-            </article>
-          ))}
+            );
+          })}
           {waitingForAgent && (
             <p className="hint row" style={{ gap: "0.4rem" }}><Loader2 size={13} className="spin" /> DevLens is reading the conversation…</p>
           )}
         </div>
-        {error && <Alert kind="error">{error}</Alert>}
+        {unseen > 0 && (
+          <button className="team-unseen" onClick={toBottom}><ArrowDown size={14} /> {unseen} new message{unseen > 1 ? "s" : ""}</button>
+        )}
+        {error && <div className="team-error"><Alert kind="error">{error}</Alert><button className="icon-btn" aria-label="Dismiss" onClick={() => setError(null)}><X size={14} /></button></div>}
+        {replyTo && (
+          <div className="team-replying">
+            <CornerUpLeft size={13} /> Replying to <strong>{replyTo.author}</strong>
+            <span className="grow team-replying-text"><Redacted text={replyTo.body || "a file"} /></span>
+            <button className="icon-btn" aria-label="Cancel reply" onClick={() => setReplyTo(null)}><X size={14} /></button>
+          </div>
+        )}
+        {uploads.length > 0 && (
+          <div className="team-uploads">
+            {uploads.map((u) => (
+              <span key={u.key} className={`team-upload ${u.error ? "failed" : ""}`} title={u.error}>
+                {!u.file && !u.error ? <Loader2 size={13} className="spin" /> : <FileText size={13} />}
+                <span className="team-upload-name">{u.name}</span>
+                <span className="hint">{u.error ?? size(u.size)}</span>
+                <button className="icon-btn" aria-label={`Remove ${u.name}`} onClick={() => setUploads((list) => list.filter((x) => x.key !== u.key))}>
+                  <X size={12} />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
         <div className="team-composer">
           {picker && matches.length > 0 && (
             <ul className="team-picker" role="listbox">
               {matches.map((m, i) => (
                 <li key={m.id}>
                   <button className={i === 0 ? "on" : ""} onMouseDown={(e) => { e.preventDefault(); pick(m); }}>
-                    {m.agent ? <><Bot size={13} /> devlens <span className="hint">· ask the agent</span></> : `@${m.name}`}
+                    {m.agent ? <><Bot size={13} /> devlens <span className="hint">· ask the agent</span></> : <>@{m.name} <span className="hint">{m.email}</span></>}
                   </button>
                 </li>
               ))}
             </ul>
           )}
+          <input ref={fileInput} type="file" multiple hidden onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }} />
+          <button className="icon-btn team-attach" aria-label="Attach files" title={`Attach files (up to ${MAX_FILES}, ${MAX_FILE_MB} MB each)`}
+            onClick={() => fileInput.current?.click()} disabled={uploads.length >= MAX_FILES}>
+            <Paperclip size={17} />
+          </button>
           <textarea
             ref={box}
             rows={2}
             value={text}
-            placeholder={`Message #${channel?.name ?? ""} · @ to mention someone, @devlens to ask the agent`}
+            placeholder={`Message #${channel?.name ?? ""} · @ to mention, @devlens to ask the agent, drop or paste files`}
             onChange={(e) => onType(e.target.value, e.target.selectionStart)}
             onKeyDown={onKey}
+            onPaste={onPaste}
             maxLength={8000}
           />
-          <button onClick={send} disabled={!text.trim() || sending} aria-label="Send">
+          <button onClick={send} disabled={(!text.trim() && !ready.length) || sending || uploading} aria-label="Send">
             {sending ? <Loader2 size={16} className="spin" /> : <Send size={16} />}
           </button>
         </div>
-        <p className="hint team-privacy">Secrets, emails and phone numbers are redacted before messages are stored. DevLens only ever reads a copy without names.</p>
+        <p className="hint team-privacy">
+          Only people in this project see this chat. Secrets (tokens, keys, passwords) are redacted from messages and text
+          files; DevLens's model only reads a copy without names or contact details, and never your files.
+        </p>
       </section>
 
-      <Tasks projectId={projectId} members={members} canEdit={canAct} me={user?.id ?? ""} />
+      <TeamTasks projectId={projectId} role={role} me={me} members={members} version={taskVersion}
+        onOpen={(id) => setParam("task", id)} />
+
+      {openTask && (
+        <TaskDialog projectId={projectId} taskId={openTask} role={role} me={me} members={members} version={taskVersion}
+          onClose={() => setParam("task", null)} />
+      )}
+      {taskFrom && (
+        <NewTaskDialog projectId={projectId} role={role} me={me} members={members} title={taskFrom.body}
+          source={{ kind: "team_message", id: taskFrom.id }} onClose={() => setTaskFrom(null)}
+          onCreated={(t) => { setTaskVersion((v) => v + 1); setParam("task", t.id); }} />
+      )}
     </div>
   );
 }

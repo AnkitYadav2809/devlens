@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     Numeric,
     SmallInteger,
     String,
@@ -45,6 +46,8 @@ class User(Base):
     sessions_revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Shown to project members only; never sent to a model.
     display_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # Notifications by email as well as in the app (the bell). Account emails always go.
+    email_notifications: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -644,6 +647,32 @@ class TeamMessage(Base):
     reply_to: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # {"👍": [user_id, …]}
+    reactions: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    # Deleted messages keep their place ("message deleted") but lose their text and files.
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class TeamAttachment(Base):
+    """A file shared in team chat. Seen only by project members, never read by a model.
+
+    Uploaded first (message_id empty), then attached when the message is sent; uploads never
+    attached are removed after a day. Text files have secrets redacted before they're stored.
+    """
+
+    __tablename__ = "team_attachments"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    channel_id: Mapped[str] = mapped_column(ForeignKey("team_channels.id", ondelete="CASCADE"))
+    message_id: Mapped[str | None] = mapped_column(ForeignKey("team_messages.id", ondelete="CASCADE"), nullable=True,
+                                                   index=True)
+    user_id: Mapped[str] = mapped_column(String(36))
+    filename: Mapped[str] = mapped_column(String(255))
+    content_type: Mapped[str] = mapped_column(String(100))
+    size: Mapped[int] = mapped_column(Integer)
+    data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class TeamRead(Base):
@@ -667,10 +696,32 @@ class Task(Base):
     assignee_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
     due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
-    status: Mapped[str] = mapped_column(String(16), default="open", server_default="open")  # open | done
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    priority: Mapped[str] = mapped_column(String(8), default="normal", server_default="normal")  # low | normal | high
+    # open → in_progress → in_review → done (approved by whoever set it, or an admin); or cancelled.
+    status: Mapped[str] = mapped_column(String(16), default="open", server_default="open")
+    # The assignee asked for more time: the date they asked for and why, until it's decided.
+    extension_due: Mapped[date | None] = mapped_column(Date, nullable=True)
+    extension_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
     source_kind: Mapped[str | None] = mapped_column(String(16), nullable=True)  # team_message | incident | fix
     source_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     # Last day a due/overdue reminder went out, so it's once a day.
     reminded_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class TaskEvent(Base):
+    """A task's history: who did what (started, sent for review, approved, asked for more time…)
+    and the updates people post on it."""
+
+    __tablename__ = "task_events"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    task_id: Mapped[str] = mapped_column(ForeignKey("tasks.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    kind: Mapped[str] = mapped_column(String(32))
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    data: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

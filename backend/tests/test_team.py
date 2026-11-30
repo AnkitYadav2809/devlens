@@ -1,16 +1,26 @@
 from types import SimpleNamespace
 
-from app.team import agent, service as team
+from datetime import date
+
+from app.team import agent, service as team, tasks
 
 NAMES = {"u1": "Asha Verma", "u2": "Ravi", "u3": "Sooraj Ghosh"}
 HANDLES = agent._handles(NAMES)
 
 
-def test_team_messages_keep_names_but_lose_secrets_and_contacts():
+def test_team_messages_keep_names_and_contacts_but_lose_secrets():
     text = "Ravi, the token is ghp_" + "a" * 36 + " — mail asha@acme.io or call +91 98765 43210"
     out = team.redact(text)
     assert out.startswith("Ravi, the token is <GITHUB_TOKEN>")
-    assert "<EMAIL_ADDRESS>" in out and "<PHONE_NUMBER>" in out
+    assert "asha@acme.io" in out and "+91 98765 43210" in out
+
+
+def test_the_models_copy_still_loses_contacts():
+    from app.privacy.service import sanitize
+
+    hidden = agent.hide_names("mail asha@acme.io, Ravi", NAMES, HANDLES)
+    out = sanitize(hidden, detect_names=False).text
+    assert "asha@acme.io" not in out and "Ravi" not in out
 
 
 def test_names_become_handles_for_the_model_and_come_back_for_people():
@@ -46,3 +56,85 @@ def test_only_valid_actions_get_through():
 def test_action_cards_read_in_peoples_words():
     card = {"type": "assign_task", "params": {"assignee_id": "u2", "title": "Rotate the key", "due": "2026-12-01"}}
     assert agent.describe(card, NAMES, {}) == 'Assign Ravi: "Rotate the key", due 2026-12-01'
+
+
+def _task(**kw):
+    base = dict(status="open", assignee_id="bob", created_by="alice", extension_due=None, due_date=date(2030, 1, 1))
+    return SimpleNamespace(**{**base, **kw})
+
+
+def test_the_assignee_cant_close_their_own_task_only_send_it_for_review():
+    can = tasks.allowed(_task(), "bob", "member")
+    assert {"start", "submit", "request_extension", "comment"} <= set(can)
+    assert not {"complete", "approve", "cancel", "edit", "reopen"} & set(can)
+    in_review = tasks.allowed(_task(status="in_review"), "bob", "member")
+    assert in_review == ["comment"]
+
+
+def test_whoever_set_it_or_an_admin_signs_it_off():
+    for who, role in (("alice", "member"), ("carol", "admin")):
+        can = tasks.allowed(_task(status="in_review"), who, role)
+        assert {"approve", "request_changes", "edit", "cancel"} <= set(can)
+        assert "submit" not in can
+    assert tasks.allowed(_task(status="in_review"), "dave", "member") == ["comment"]
+    assert tasks.allowed(_task(), "viewer1", "viewer") == []
+
+
+def test_more_time_is_asked_once_and_decided_by_the_setter():
+    asked = _task(status="in_progress", extension_due=date(2030, 2, 1))
+    assert "request_extension" not in tasks.allowed(asked, "bob", "member")
+    assert {"approve_extension", "decline_extension"} <= set(tasks.allowed(asked, "alice", "member"))
+
+
+def test_your_own_task_you_can_simply_complete():
+    mine = _task(assignee_id="alice")
+    can = tasks.allowed(mine, "alice", "member")
+    assert "complete" in can and "submit" not in can
+
+
+def test_closed_tasks_can_only_be_reopened_by_the_setter():
+    assert tasks.allowed(_task(status="done"), "bob", "member") == ["comment"]
+    assert "reopen" in tasks.allowed(_task(status="done"), "alice", "member")
+
+
+def test_members_cant_assign_to_admins_or_viewers():
+    assert tasks.can_assign("member", "admin") is not None
+    assert tasks.can_assign("member", "viewer") is not None
+    assert tasks.can_assign("member", "member") is None
+    assert tasks.can_assign("admin", "admin") is None
+    assert tasks.can_assign("admin", None) is not None
+
+
+def test_files_are_typed_by_their_bytes_not_their_name():
+    assert team.classify("x.png", b"\x89PNG\r\n\x1a\n....") == ("image/png", False)
+    assert team.classify("shot.png", b"<svg onload=alert(1)>") == ("application/octet-stream", False)
+    assert team.classify("app.log", b"ERROR token=abc") == ("text/plain; charset=utf-8", True)
+    assert team.classify("notes.txt", b"\x00\x01binary") == ("application/octet-stream", False)
+    assert team.classify("r.pdf", b"%PDF-1.7 ...")[0] == "application/pdf"
+
+
+def test_filenames_lose_paths_and_control_characters():
+    assert team.clean_filename("../../etc/passwd") == "passwd"
+    assert team.clean_filename("C:\\x\\report\n.pdf") == "report.pdf"
+    assert team.clean_filename("") == "file"
+
+
+def test_the_shared_redis_client_is_only_closed_at_shutdown():
+    """get_redis() is one client for the whole process; closing it anywhere else cuts every live
+    stream (the bell, team chat) open in that process."""
+    import pathlib
+    import re
+
+    pattern = re.compile(r"\bredis\.aclose\(\)|get_redis\(\)\.aclose\(\)|\bclient\.aclose\(\)")
+    offenders = [str(p) for p in pathlib.Path("app").rglob("*.py")
+                 if p.name != "main.py" and "get_redis" in (text := p.read_text()) and pattern.search(text)]
+    assert offenders == []
+
+
+def test_mail_to_reserved_test_domains_is_never_sent():
+    from app.core.email import undeliverable
+
+    for to in ("a@example.com", "b@mail.example.org", "c@ci.test", "d@host.localhost", "e@x.invalid", "f@EXAMPLE.NET"):
+        assert undeliverable(to), to
+    for to in ("ankit@gmail.com", "ops@example-corp.com", "me@company.io"):
+        assert not undeliverable(to), to

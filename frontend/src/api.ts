@@ -420,6 +420,8 @@ export interface User {
   id: string;
   email: string;
   display_name?: string | null;
+  /** Notifications by email too, not just the bell. */
+  email_notifications?: boolean;
   created_at?: string | null;
 }
 
@@ -853,7 +855,10 @@ export interface AppNotification {
   created_at: string | null;
 }
 
-export interface TeamChannel { id: string; name: string; topic: string | null; unread: number }
+export interface TeamChannel { id: string; name: string; topic: string | null; unread: number; last_read_at: string | null }
+/** Someone in the project (only teammates see each other's email), or the DevLens agent. */
+export interface TeamMember { id: string; name: string; email?: string; role?: Role; agent?: boolean }
+export interface TeamFile { id: string; filename: string; content_type: string; size: number }
 export interface TeamAction {
   type: "open_incident" | "update_incident" | "assign_task";
   params: Record<string, string | null>;
@@ -871,26 +876,58 @@ export interface TeamMessage {
   mentions: string[];
   action: TeamAction | null;
   reply_to: string | null;
+  /** The message this one answers, in brief. */
+  reply: { id: string; author: string; body: string } | null;
+  attachments: TeamFile[];
+  /** Emoji → who reacted. */
+  reactions: Record<string, string[]>;
+  deleted: boolean;
   created_at: string | null;
   edited_at: string | null;
 }
+export type TaskStatus = "open" | "in_progress" | "in_review" | "done" | "cancelled";
+export type TaskActionKind =
+  | "start" | "submit" | "approve" | "request_changes" | "complete" | "cancel" | "reopen"
+  | "request_extension" | "approve_extension" | "decline_extension" | "comment";
 export interface TeamTask {
   id: string;
   title: string;
+  description: string | null;
+  priority: "low" | "normal" | "high";
+  status: TaskStatus;
   assignee_id: string | null;
   assignee: string | null;
   created_by: string | null;
+  creator: string | null;
   due_date: string | null;
-  status: "open" | "done";
+  /** The assignee asked for more time, not yet decided. */
+  extension: { due_date: string; reason: string } | null;
   source_kind: string | null;
   source_id: string | null;
   created_at: string | null;
+  updated_at: string | null;
+  done_at: string | null;
   overdue: boolean;
+  /** What you may do to it now ("edit" for changing it). Absent on live updates. */
+  can?: (TaskActionKind | "edit")[];
+}
+export interface TaskEvent {
+  id: string;
+  user_id: string | null;
+  who: string;
+  kind: TaskActionKind | "created" | "edited" | "reassigned" | "due_changed";
+  note: string | null;
+  data: Record<string, string | null> | null;
+  created_at: string | null;
 }
 export type TeamEvent =
   | { event: "message" | "message_updated"; data: TeamMessage }
   | { event: "channel"; data: TeamChannel }
   | { event: "task"; data: TeamTask };
+export type LiveEvent =
+  | { event: "ready"; data: Record<string, never> }
+  | { event: "notification"; data: AppNotification }
+  | TeamEvent;
 
 export interface PostmortemLink { id: string; title: string; status: string }
 
@@ -969,6 +1006,7 @@ export const api = {
   authConfig: () => request<{ registration_open: boolean }>("GET", "/auth/config"),
   logout: () => fetch("/api/v1/auth/logout", { method: "POST", credentials: "same-origin" }).catch(() => {}),
   updateProfile: (display_name: string | null) => request<User>("PATCH", "/auth/me", { display_name }),
+  setEmailNotifications: (on: boolean) => request<User>("PATCH", "/auth/me", { email_notifications: on }),
   changePassword: (current_password: string, new_password: string) =>
     request<TokenResponse>("POST", "/auth/change-password", { current_password, new_password }),
   changeEmail: (new_email: string, password: string) =>
@@ -1165,34 +1203,58 @@ export const api = {
   postmortemLinks: (projectId: string) =>
     request<{ debug_runs: Record<string, PostmortemLink>; fixes: Record<string, PostmortemLink> }>(
       "GET", `/projects/${projectId}/postmortem-links`),
-  teamMembers: (projectId: string) =>
-    request<{ id: string; name: string; agent?: boolean }[]>("GET", `/projects/${projectId}/team/members`),
+  teamMembers: (projectId: string) => request<TeamMember[]>("GET", `/projects/${projectId}/team/members`),
   teamChannels: (projectId: string) => request<TeamChannel[]>("GET", `/projects/${projectId}/team/channels`),
   createTeamChannel: (projectId: string, name: string, topic?: string) =>
     request<TeamChannel>("POST", `/projects/${projectId}/team/channels`, { name, topic }),
+  /** A page of messages, oldest first; `more` means there are older ones (pass the oldest id as before). */
   teamMessages: (projectId: string, channelId: string, before?: string) =>
-    request<TeamMessage[]>("GET", `/projects/${projectId}/team/channels/${channelId}/messages${before ? `?before=${before}` : ""}`),
-  postTeamMessage: (projectId: string, channelId: string, body: string, mentions: string[]) =>
-    request<TeamMessage>("POST", `/projects/${projectId}/team/channels/${channelId}/messages`, { body, mentions }),
+    request<{ items: TeamMessage[]; more: boolean }>(
+      "GET", `/projects/${projectId}/team/channels/${channelId}/messages${before ? `?before=${before}` : ""}`),
+  postTeamMessage: (projectId: string, channelId: string,
+                    body: { body: string; mentions: string[]; reply_to?: string | null; attachment_ids?: string[] }) =>
+    request<TeamMessage>("POST", `/projects/${projectId}/team/channels/${channelId}/messages`, body),
+  editTeamMessage: (projectId: string, messageId: string, body: string) =>
+    request<TeamMessage>("PATCH", `/projects/${projectId}/team/messages/${messageId}`, { body }),
+  deleteTeamMessage: (projectId: string, messageId: string) =>
+    request<TeamMessage>("DELETE", `/projects/${projectId}/team/messages/${messageId}`),
+  reactTeamMessage: (projectId: string, messageId: string, emoji: string) =>
+    request<TeamMessage>("POST", `/projects/${projectId}/team/messages/${messageId}/reactions`, { emoji }),
+  /** Upload a file to send with your next message. */
+  uploadTeamFile: (projectId: string, channelId: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<TeamFile>("POST", `/projects/${projectId}/team/channels/${channelId}/attachments`, form);
+  },
+  /** A shared file's bytes (it needs your sign-in, so it can't be a plain link). */
+  teamFile: async (projectId: string, fileId: string) =>
+    (await send("GET", `/projects/${projectId}/team/attachments/${fileId}`)).blob(),
   readTeamChannel: (projectId: string, channelId: string) =>
     request<void>("POST", `/projects/${projectId}/team/channels/${channelId}/read`),
   decideTeamAction: (projectId: string, messageId: string, confirm: boolean) =>
     request<TeamMessage>("POST", `/projects/${projectId}/team/messages/${messageId}/action`, { confirm }),
-  teamStream: (projectId: string, signal?: AbortSignal) =>
-    streamEvents<TeamEvent>(`/projects/${projectId}/team/stream`, undefined, signal, "GET"),
-  tasks: (projectId: string, mine = false, done = false) =>
-    request<TeamTask[]>("GET", `/projects/${projectId}/tasks?mine=${mine}&done=${done}`),
-  createTask: (projectId: string, body: { title: string; assignee_id?: string | null; due_date?: string | null; source_kind?: string; source_id?: string }) =>
-    request<TeamTask>("POST", `/projects/${projectId}/tasks`, body),
-  updateTask: (projectId: string, taskId: string, body: { status?: "open" | "done"; assignee_id?: string; due_date?: string | null; clear_due?: boolean }) =>
-    request<TeamTask>("PATCH", `/projects/${projectId}/tasks/${taskId}`, body),
+  tasks: (projectId: string, scope: "mine" | "review" | "created" | "all", closed = false) =>
+    request<{ items: TeamTask[]; counts: { mine: number; review: number } }>(
+      "GET", `/projects/${projectId}/tasks?scope=${scope}&closed=${closed}`),
+  task: (projectId: string, taskId: string) =>
+    request<TeamTask & { events: TaskEvent[] }>("GET", `/projects/${projectId}/tasks/${taskId}`),
+  createTask: (projectId: string, body: {
+    title: string; description?: string | null; assignee_id?: string | null; due_date?: string | null;
+    priority?: TeamTask["priority"]; source_kind?: string; source_id?: string;
+  }) => request<TeamTask>("POST", `/projects/${projectId}/tasks`, body),
+  updateTask: (projectId: string, taskId: string, body: {
+    title?: string; description?: string; priority?: TeamTask["priority"]; assignee_id?: string;
+    due_date?: string | null; clear_due?: boolean;
+  }) => request<TeamTask>("PATCH", `/projects/${projectId}/tasks/${taskId}`, body),
+  taskAction: (projectId: string, taskId: string, action: TaskActionKind, note?: string, due_date?: string) =>
+    request<TeamTask>("POST", `/projects/${projectId}/tasks/${taskId}/actions`, { action, note: note || null, due_date: due_date || null }),
   notifications: (unread = false) =>
     request<{ unread: number; items: AppNotification[] }>("GET", `/notifications${unread ? "?unread=true" : ""}`),
   readNotification: (id: string) => request<void>("POST", `/notifications/${id}/read`),
   readAllNotifications: () => request<void>("POST", "/notifications/read-all"),
-  /** New notifications as they happen (server-sent events). */
-  notificationStream: (signal?: AbortSignal) =>
-    streamEvents<{ event: "notification"; data: AppNotification }>("/notifications/stream", undefined, signal, "GET"),
+  /** The tab's one live stream: your notifications, and the team events of projectId if given. Use live.ts. */
+  liveStream: (projectId: string | null, signal?: AbortSignal) =>
+    streamEvents<LiveEvent>(`/notifications/stream${projectId ? `?project_id=${projectId}` : ""}`, undefined, signal, "GET"),
   /** Recurring problems, regressed fixes and what to add next (no model calls). */
   learning: (projectId: string) => request<Learning>("GET", `/projects/${projectId}/learning`),
   /** The project's fix pull requests, newest first. */

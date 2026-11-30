@@ -24,27 +24,24 @@ def disconnected(c: Connector) -> bool:
 
 async def cached_status(c: Connector) -> dict:
     key = f"ci:{c.id}"
-    redis = get_redis()
+    redis = get_redis()  # shared by the whole process: never close it here
     try:
-        try:
-            if cached := await redis.get(key):
-                return json.loads(cached)
-        except Exception:
-            pass  # without Redis it's just not cached
-        out = {"connector_id": c.id, "name": c.name, "repo": c.config.get("repo"),
-               "fetched_at": datetime.now(timezone.utc).isoformat()}
-        try:
-            async with await github.client(secrets.decrypt(c.secret)) as gh:
-                out.update(await ci.status(gh, github._repo(c.config)))
-        except (ConnectorError, ValueError) as exc:
-            out.update({"runs": [], "environments": [], "errors": {"connection": str(exc)}})
-        try:
-            await redis.set(key, json.dumps(out), ex=CACHE_SECONDS)
-        except Exception:
-            pass
-        return out
-    finally:
-        await redis.aclose()
+        if cached := await redis.get(key):
+            return json.loads(cached)
+    except Exception:
+        pass  # without Redis it's just not cached
+    out = {"connector_id": c.id, "name": c.name, "repo": c.config.get("repo"),
+           "fetched_at": datetime.now(timezone.utc).isoformat()}
+    try:
+        async with await github.client(secrets.decrypt(c.secret)) as gh:
+            out.update(await ci.status(gh, github._repo(c.config)))
+    except (ConnectorError, ValueError) as exc:
+        out.update({"runs": [], "environments": [], "errors": {"connection": str(exc)}})
+    try:
+        await redis.set(key, json.dumps(out), ex=CACHE_SECONDS)
+    except Exception:
+        pass
+    return out
 
 
 async def project_status(project_id: str) -> list[dict]:

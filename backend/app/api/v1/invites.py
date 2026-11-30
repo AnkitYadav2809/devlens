@@ -12,6 +12,7 @@ from app.core.email import queue_email
 from app.core.rate_limit import check_rate_limit
 from app.db.models import AuditEvent, Project, ProjectInvite, ProjectMember, User
 from app.db.session import SessionLocal
+from app.notifications.service import notify
 from app.projects.service import Role, require_project_access
 
 router = APIRouter(tags=["invites"])
@@ -100,7 +101,18 @@ async def create_invite(
             details={"invite_id": invite.id, "role": body.role},
         ))
         project_name = await session.scalar(select(Project.name).where(Project.id == project_id))
+        invitee_id = await session.scalar(select(User.id).where(User.email == email))
+        inviter_name = await session.scalar(select(User.display_name).where(User.id == user.id))
         await session.commit()
+
+    if invitee_id:
+        # They aren't a member yet, so this one isn't tied to the project (notify would drop them).
+        await notify(
+            [invitee_id], kind="project_invite",
+            title=f"{inviter_name or user.email} invited you to {project_name}",
+            body=f"Join as a {body.role}. The invite is valid for {settings.INVITE_TTL_DAYS} days.",
+            link=f"/invite/{token}",
+        )
 
     background.add_task(
         queue_email,
@@ -172,5 +184,13 @@ async def accept_invite(token: str, user: CurrentUser = Depends(get_current_user
             project_id=invite.project_id, user_id=user.id, action="invite_accepted",
             details={"invite_id": invite.id, "role": invite.role},
         ))
+        project_name = await session.scalar(select(Project.name).where(Project.id == invite.project_id))
+        joiner_name = await session.scalar(select(User.display_name).where(User.id == user.id))
+        project_id, inviter_id, role = invite.project_id, invite.invited_by, invite.role
         await session.commit()
-        return AcceptResponse(project_id=invite.project_id)
+    await notify(
+        [inviter_id], kind="member_joined", project_id=project_id, link=f"/projects/{project_id}",
+        title=f"{joiner_name or user.email} joined {project_name}",
+        body=f"They accepted your invite as a {role}.",
+    )
+    return AcceptResponse(project_id=project_id)
