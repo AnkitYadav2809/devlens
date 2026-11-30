@@ -1,18 +1,5 @@
 import {
-  BookOpenCheck,
-  Bug,
-  LayoutDashboard,
-  Siren,
-  ChevronRight,
-  Database,
-  History,
-  Plug,
-  MessageSquare,
-  MessagesSquare,
-  Settings,
-  Upload,
-  Users,
-  type LucideIcon,
+  BarChart3, BookOpenCheck, Bug, ChevronRight, ChevronsUpDown, Database, History, LayoutDashboard, LayoutGrid, MessageSquare, MessagesSquare, Plug, Settings, Siren, Upload, Users, type LucideIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
@@ -31,41 +18,43 @@ import TeamPanel from "../components/TeamPanel";
 import PostmortemsPanel from "../components/PostmortemsPanel";
 import SettingsPanel from "../components/SettingsPanel";
 import TopBar from "../components/TopBar";
-import { PageHeader } from "../components/ui";
+import { PageHeader, ProjectTile } from "../components/ui";
 
 interface Tab {
   path: string;
   label: string;
   icon: LucideIcon;
+  /** The section's color: its icon chip in the header and the sidebar. */
+  hue: number;
   minRole: Role;
   description: string;
   group: "Workspace" | "Manage";
 }
 
 const TABS: Tab[] = [
-  { path: "overview", label: "Overview", icon: LayoutDashboard, minRole: "viewer", group: "Workspace",
+  { path: "overview", hue: 215, label: "Overview", icon: LayoutDashboard, minRole: "viewer", group: "Workspace",
     description: "Activity, open incidents, knowledge gaps and this week's digest." },
-  { path: "chat", label: "Chat", icon: MessageSquare, minRole: "viewer", group: "Workspace",
+  { path: "chat", hue: 262, label: "Chat", icon: MessageSquare, minRole: "viewer", group: "Workspace",
     description: "Ask questions about this project's knowledge." },
-  { path: "team", label: "Team", icon: MessagesSquare, minRole: "viewer", group: "Workspace",
+  { path: "team", hue: 160, label: "Team", icon: MessagesSquare, minRole: "viewer", group: "Workspace",
     description: "Talk with your team, assign tasks, and ask @devlens for summaries, status and actions." },
-  { path: "debug", label: "Debug", icon: Bug, minRole: "viewer", group: "Workspace",
+  { path: "debug", hue: 18, label: "Debug", icon: Bug, minRole: "viewer", group: "Workspace",
     description: "Describe a bug and get root causes backed by verified evidence." },
-  { path: "import", label: "Import", icon: Upload, minRole: "member", group: "Workspace",
+  { path: "import", hue: 195, label: "Import", icon: Upload, minRole: "member", group: "Workspace",
     description: "Add chats, logs and documents. Everything is redacted before it's stored." },
-  { path: "connectors", label: "Connectors", icon: Plug, minRole: "viewer", group: "Workspace",
+  { path: "connectors", hue: 38, label: "Connectors", icon: Plug, minRole: "viewer", group: "Workspace",
     description: "Keep this project in sync with Slack, GitHub, Jira, Google Drive and your code." },
-  { path: "incidents", label: "Incidents", icon: Siren, minRole: "viewer", group: "Workspace",
+  { path: "incidents", hue: 350, label: "Incidents", icon: Siren, minRole: "viewer", group: "Workspace",
     description: "Who did what, when: timelines built from the incident's chats and logs." },
-  { path: "postmortems", label: "Postmortems", icon: BookOpenCheck, minRole: "viewer", group: "Workspace",
+  { path: "postmortems", hue: 235, label: "Postmortems", icon: BookOpenCheck, minRole: "viewer", group: "Workspace",
     description: "What broke, why, and the fix: suggested whenever someone hits a similar problem." },
-  { path: "knowledge", label: "Knowledge", icon: Database, minRole: "viewer", group: "Workspace",
+  { path: "knowledge", hue: 180, label: "Knowledge", icon: Database, minRole: "viewer", group: "Workspace",
     description: "Documents this project's answers are drawn from." },
-  { path: "history", label: "Debug history", icon: History, minRole: "viewer", group: "Workspace",
+  { path: "history", hue: 280, label: "Debug history", icon: History, minRole: "viewer", group: "Workspace",
     description: "Past debug analyses for this project." },
-  { path: "members", label: "Members", icon: Users, minRole: "viewer", group: "Manage",
+  { path: "members", hue: 320, label: "Members", icon: Users, minRole: "viewer", group: "Manage",
     description: "People with access to this project and what they can do." },
-  { path: "settings", label: "Settings", icon: Settings, minRole: "admin", group: "Manage",
+  { path: "settings", hue: 210, label: "Settings", icon: Settings, minRole: "admin", group: "Manage",
     description: "Rename the project, review activity, or delete it." },
 ];
 
@@ -106,11 +95,12 @@ export default function ProjectPage() {
   const role = project.role;
   const tabs = TABS.filter((t) => atLeast(role, t.minRole));
   const current = tabs.find((t) => location.pathname.split("/")[3] === t.path);
-  const isChat = current?.path === "chat";
+  // Chat and Team are full-height workspaces with their own headers, like a messaging app.
+  const flush = current?.path === "chat" || current?.path === "team";
 
   const page = (tab: Tab, element: React.ReactNode) => (
     <>
-      <PageHeader title={tab.label} description={tab.description} />
+      <PageHeader title={tab.label} description={tab.description} icon={tab.icon} hue={tab.hue} />
       {element}
     </>
   );
@@ -132,42 +122,43 @@ export default function ProjectPage() {
       </TopBar>
       <div className="project-layout">
         <aside className="sidebar">
-          <div className="sidebar-project">
-            <span className="tile sm">{project.name.slice(0, 2)}</span>
+          <Link to="/" className="sidebar-project" title="Switch project">
+            <ProjectTile name={project.name} small />
             <div>
               <strong>{project.name}</strong>
-              <span className={`badge role-${role}`}>{role}</span>
+              <span className="sidebar-role">{role}</span>
             </div>
-          </div>
+            <ChevronsUpDown size={15} className="sidebar-switch" />
+          </Link>
           <nav className="nav">
             {(["Workspace", "Manage"] as const).map((group) => (
               <div key={group} style={{ display: "contents" }}>
                 <div className="nav-label">{group}</div>
                 {tabs
                   .filter((t) => t.group === group)
-                  .map(({ path, label, icon: Icon }) => (
-                    <NavLink key={path} to={path}>
-                      <Icon size={17} />
+                  .map(({ path, label, icon: Icon, hue }) => (
+                    <NavLink key={path} to={path} style={{ ["--hue" as string]: hue }}>
+                      <span className="nav-icon"><Icon size={16} /></span>
                       {label}
                     </NavLink>
                   ))}
               </div>
             ))}
           </nav>
-          <div className="sidebar-foot stack" style={{ gap: "0.4rem" }}>
-            <Link to={`/insights/usage?projects=${project.id}`} className="small">
-              Usage & quality for this project
+          <div className="sidebar-foot">
+            <Link to={`/insights/usage?projects=${project.id}`}>
+              <BarChart3 size={15} /> Usage & quality
             </Link>
-            <Link to="/" className="small muted">
-              All projects
+            <Link to="/">
+              <LayoutGrid size={15} /> All projects
             </Link>
           </div>
         </aside>
-        <main className={isChat ? "project-content flush" : "project-content"}>
+        <main className={flush ? "project-content flush" : "project-content"}>
           <Routes>
             <Route path="chat/:conversationId?" element={<ChatPanel projectId={projectId} projectName={project.name} role={role} />} />
             <Route path="overview" element={page(tab("overview"), <OverviewPanel projectId={projectId} role={role} />)} />
-            <Route path="team" element={page(tab("team"), <TeamPanel projectId={projectId} role={role} />)} />
+            <Route path="team" element={<TeamPanel projectId={projectId} projectName={project.name} role={role} />} />
             <Route path="debug" element={page(tab("debug"), <DebugPanel projectId={projectId} role={role} />)} />
             <Route path="connectors" element={page(tab("connectors"), <ConnectorsPanel projectId={projectId} role={role} />)} />
             <Route path="incidents/:incidentId?" element={page(tab("incidents"), <IncidentsPanel projectId={projectId} role={role} />)} />

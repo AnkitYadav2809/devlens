@@ -1,6 +1,5 @@
 import {
-  ArrowDown, Bot, Check, CheckCircle2, CornerUpLeft, Download, FileText, Hash, ListPlus, Loader2, Paperclip, Pencil,
-  Plus, Send, SmilePlus, Trash2, X,
+  ArrowDown, AtSign, Bot, Check, CheckCircle2, CornerUpLeft, Download, FileText, Hash, ListPlus, ListTodo, Loader2, Paperclip, Pencil, Plus, Send, ShieldCheck, SmilePlus, Trash2, X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -10,7 +9,7 @@ import { useAuth } from "../auth";
 import { onLive } from "../live";
 import Redacted from "./Redacted";
 import TeamTasks, { NewTaskDialog, TaskDialog } from "./TeamTasks";
-import { Alert, Avatar } from "./ui";
+import { Alert, Avatar, hueOf } from "./ui";
 
 const REACTIONS = ["👍", "✅", "👀", "🎉", "❤️", "😄"];
 const MAX_FILES = 5;
@@ -262,7 +261,7 @@ function Message({ projectId, m, compact, me, role, members, onReply, onTask, on
   );
   const avatar = !mine && (
     <div className="team-msg-avatar">
-      {!compact && (m.user_id === null ? <span className="avatar sm agent-avatar"><Bot size={13} /></span> : <Avatar label={m.author} small />)}
+      {!compact && (m.user_id === null ? <img className="avatar sm agent-logo" src="/logo.png" alt="" /> : <Avatar label={m.author} small />)}
     </div>
   );
 
@@ -279,7 +278,8 @@ function Message({ projectId, m, compact, me, role, members, onReply, onTask, on
   }
 
   return (
-    <article id={`msg-${m.id}`} className={`team-msg ${side} ${m.user_id === null ? "agent" : ""} ${compact ? "compact" : ""}`}>
+    <article id={`msg-${m.id}`} className={`team-msg ${side} ${m.user_id === null ? "agent" : ""} ${compact ? "compact" : ""}`}
+      style={{ ["--hue" as string]: hueOf(m.author) }}>
       {avatar}
       <div className="team-msg-main">
         {head}
@@ -353,7 +353,7 @@ type Upload = { key: string; name: string; size: number; file?: TeamFile; error?
  * Teammates' names and emails stay readable; secrets are redacted, and DevLens's model only
  * ever reads a copy without names or contact details.
  */
-export default function TeamPanel({ projectId, role }: { projectId: string; role: Role }) {
+export default function TeamPanel({ projectId, projectName, role }: { projectId: string; projectName: string; role: Role }) {
   const { user } = useAuth();
   const me = user?.id ?? "";
   const [params, setParams] = useSearchParams();
@@ -376,6 +376,7 @@ export default function TeamPanel({ projectId, role }: { projectId: string; role
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [unseen, setUnseen] = useState(0);
+  const [showTasks, setShowTasks] = useState(() => window.innerWidth > 1200);
   const scroller = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -630,34 +631,60 @@ export default function TeamPanel({ projectId, role }: { projectId: string; role
   const waitingForAgent = !!last && last.mentions.includes("devlens") && last.user_id !== null;
   const firstUnread = readUpTo ? messages.find((m) => m.user_id !== me && (m.created_at ?? "") > readUpTo)?.id : undefined;
 
+  const people = members.filter((m) => !m.agent);
+  const insert = (snippet: string) => {
+    const el = box.current;
+    const at = el?.selectionStart ?? text.length;
+    const before = text.slice(0, at);
+    const pad = before && !/\s$/.test(before) ? " " : "";
+    const next = `${before}${pad}${snippet}${text.slice(at)}`;
+    onType(next, at + pad.length + snippet.length);
+    requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(at + pad.length + snippet.length, at + pad.length + snippet.length);
+    });
+  };
+
   return (
-    <div className="team">
+    <div className={`team ${showTasks ? "" : "no-tasks"}`}>
       <nav className="team-channels" aria-label="Channels">
-        <h3>Channels</h3>
+        <div className="team-workspace">
+          <strong>{projectName}</strong>
+          <span>{people.length} {people.length === 1 ? "person" : "people"}</span>
+        </div>
+        <div className="team-section">
+          <span>Channels</span>
+          {canAct && (
+            <button className="icon-btn" title="New channel" aria-label="New channel" onClick={() => setNewChannel("")}><Plus size={15} /></button>
+          )}
+        </div>
         {channels.map((c) => (
           <button key={c.id} className={`team-channel ${c.id === channelId ? "on" : ""} ${c.unread ? "has-unread" : ""}`}
             onClick={() => setChannelId(c.id)}>
-            <Hash size={14} /> <span className="grow">{c.name}</span>
+            <Hash size={15} /> <span className="grow">{c.name}</span>
             {c.unread > 0 && <span className="team-unread">{c.unread}</span>}
           </button>
         ))}
-        {canAct && (newChannel === null ? (
-          <button className="ghost small" onClick={() => setNewChannel("")}><Plus size={13} /> Channel</button>
-        ) : (
-          <div className="stack" style={{ gap: "0.3rem" }}>
-            <input autoFocus value={newChannel} placeholder="e.g. deploys" onChange={(e) => setNewChannel(e.target.value)}
+        {newChannel !== null && (
+          <div className="team-new-channel">
+            <Hash size={15} />
+            <input autoFocus value={newChannel} placeholder="new-channel" onChange={(e) => setNewChannel(e.target.value)}
+              onBlur={() => !newChannel.trim() && setNewChannel(null)}
               onKeyDown={(e) => { if (e.key === "Enter") addChannel(); if (e.key === "Escape") setNewChannel(null); }} />
-            <span className="hint">Enter to create</span>
           </div>
-        ))}
-        <h3 className="team-people-head">People</h3>
+        )}
+        <div className="team-section"><span>People</span></div>
         <ul className="team-people">
-          {members.filter((m) => !m.agent).map((m) => (
+          {people.map((m) => (
             <li key={m.id} title={m.email}>
-              <Avatar label={m.name} small /> <span className="grow">{m.name}{m.id === me && " (you)"}</span>
-              {m.role === "admin" && <span className="hint">admin</span>}
+              <Avatar label={m.name} small /> <span className="grow">{m.name}{m.id === me && <span className="hint"> you</span>}</span>
+              {m.role === "admin" && <span className="team-role">admin</span>}
             </li>
           ))}
+          <li className="team-agent-row" title="Mention @devlens in any channel">
+            <img className="avatar sm agent-logo" src="/logo.png" alt="" /> <span className="grow">DevLens</span>
+            <span className="team-role agent">agent</span>
+          </li>
         </ul>
       </nav>
 
@@ -666,8 +693,18 @@ export default function TeamPanel({ projectId, role }: { projectId: string; role
         onDragLeave={(e) => { if (e.currentTarget === e.target) setDragging(false); }}
         onDrop={onDrop}>
         <header className="team-head">
-          <strong><Hash size={15} /> {channel?.name ?? "…"}</strong>
-          {channel?.topic && <span className="hint"> · <Redacted text={channel.topic} /></span>}
+          <span className="team-head-icon"><Hash size={18} /></span>
+          <div className="team-head-text">
+            <strong>{channel?.name ?? "…"}</strong>
+            {channel?.topic && <span className="hint"><Redacted text={channel.topic} /></span>}
+          </div>
+          <div className="team-stack" title={people.map((p) => p.name).join(", ")}>
+            {people.slice(0, 4).map((p) => <Avatar key={p.id} label={p.name} small />)}
+            {people.length > 4 && <span className="team-stack-more">+{people.length - 4}</span>}
+          </div>
+          <button className={`secondary small ${showTasks ? "on" : ""}`} onClick={() => setShowTasks((v) => !v)} aria-pressed={showTasks}>
+            <ListTodo size={15} /> Tasks
+          </button>
         </header>
         <div className="team-messages" ref={scroller} onScroll={() => {
           stick.current = nearBottom();
@@ -678,12 +715,19 @@ export default function TeamPanel({ projectId, role }: { projectId: string; role
               {loadingOlder ? <Loader2 size={13} className="spin" /> : null} Load earlier messages
             </button>
           )}
-          {messages.length === 0 && (
-            <p className="hint team-empty">
-              No messages yet. Share an update or a file, mention a teammate with @, or ask{" "}
-              <span className="mention agent">@devlens</span> for a summary, a status update, or to open an incident or
-              assign someone (you confirm before anything changes).
-            </p>
+          {messages.length === 0 && !more && (
+            <div className="team-welcome">
+              <span className="team-welcome-icon"><Hash size={30} /></span>
+              <h2>Welcome to #{channel?.name ?? "general"}</h2>
+              <p>This is the start of the channel. Share an update or a file, mention a teammate, or ask DevLens.</p>
+              <div className="team-welcome-tips">
+                <button className="team-tip" onClick={() => insert("@")}><AtSign size={16} /> Mention a teammate</button>
+                <button className="team-tip" onClick={() => fileInput.current?.click()}><Paperclip size={16} /> Share a file</button>
+                <button className="team-tip agent" onClick={() => insert("@devlens summarize what's going on")}>
+                  <Bot size={16} /> Ask DevLens for a summary
+                </button>
+              </div>
+            </div>
           )}
           {messages.map((m, i) => {
             const prev = messages[i - 1];
@@ -741,32 +785,43 @@ export default function TeamPanel({ projectId, role }: { projectId: string; role
             </ul>
           )}
           <input ref={fileInput} type="file" multiple hidden onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }} />
-          <button className="icon-btn team-attach" aria-label="Attach files" title={`Attach files (up to ${MAX_FILES}, ${MAX_FILE_MB} MB each)`}
-            onClick={() => fileInput.current?.click()} disabled={uploads.length >= MAX_FILES}>
-            <Paperclip size={17} />
-          </button>
           <textarea
             ref={box}
             rows={2}
             value={text}
-            placeholder={`Message #${channel?.name ?? ""} · @ to mention, @devlens to ask the agent, drop or paste files`}
+            placeholder={`Message #${channel?.name ?? ""}`}
             onChange={(e) => onType(e.target.value, e.target.selectionStart)}
             onKeyDown={onKey}
             onPaste={onPaste}
             maxLength={8000}
           />
-          <button onClick={send} disabled={(!text.trim() && !ready.length) || sending || uploading} aria-label="Send">
-            {sending ? <Loader2 size={16} className="spin" /> : <Send size={16} />}
-          </button>
+          <div className="team-composer-bar">
+            <button className="icon-btn" aria-label="Attach files" title={`Attach files (up to ${MAX_FILES}, ${MAX_FILE_MB} MB each)`}
+              onClick={() => fileInput.current?.click()} disabled={uploads.length >= MAX_FILES}>
+              <Paperclip size={17} />
+            </button>
+            <button className="icon-btn" aria-label="Mention someone" title="Mention someone" onClick={() => insert("@")}>
+              <AtSign size={17} />
+            </button>
+            <button className="team-ask" title="Ask DevLens" onClick={() => insert("@devlens ")}>
+              <Bot size={15} /> Ask DevLens
+            </button>
+            <span className="hint team-composer-hint">Enter to send · Shift+Enter for a new line</span>
+            <button className="team-send" onClick={send} disabled={(!text.trim() && !ready.length) || sending || uploading} aria-label="Send">
+              {sending ? <Loader2 size={16} className="spin" /> : <Send size={16} />}
+            </button>
+          </div>
         </div>
         <p className="hint team-privacy">
-          Only people in this project see this chat. Secrets (tokens, keys, passwords) are redacted from messages and text
-          files; DevLens's model only reads a copy without names or contact details, and never your files.
+          <ShieldCheck size={12} /> Only this project's people see this chat. Secrets are redacted; DevLens's model reads a
+          copy without names or contact details, and never your files.
         </p>
       </section>
 
-      <TeamTasks projectId={projectId} role={role} me={me} members={members} version={taskVersion}
-        onOpen={(id) => setParam("task", id)} />
+      {showTasks && (
+        <TeamTasks projectId={projectId} role={role} me={me} members={members} version={taskVersion}
+          onOpen={(id) => setParam("task", id)} />
+      )}
 
       {openTask && (
         <TaskDialog projectId={projectId} taskId={openTask} role={role} me={me} members={members} version={taskVersion}

@@ -1,4 +1,4 @@
-import { Bug, MessageSquare, ThumbsDown } from "lucide-react";
+import { Bug, MessageSquare, Star, ThumbsDown, ThumbsUp } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -48,6 +48,7 @@ export default function QualityDashboard() {
         <div className={loading ? "refetching" : undefined}>
           <div className="kpis">
             <Kpi
+              icon={ThumbsUp}
               label="Helpful answers"
               value={fmtPct(data.totals.up_rate)}
               current={data.totals.up_rate}
@@ -55,11 +56,12 @@ export default function QualityDashboard() {
               higherIsBetter
               hint="share of thumbs up"
             />
-            <Kpi label="Ratings" value={fmtInt(data.totals.ratings)} current={data.totals.ratings} previous={data.previous.up + data.previous.down} hint="vs previous period" />
-            <Kpi label="Thumbs down" value={fmtInt(data.totals.down)} current={data.totals.down} previous={data.previous.down} higherIsBetter={false} />
+            <Kpi icon={Star} label="Ratings" value={fmtInt(data.totals.ratings)} current={data.totals.ratings} previous={data.previous.up + data.previous.down} hint="vs previous period" />
+            <Kpi icon={ThumbsDown} label="Thumbs down" value={fmtInt(data.totals.down)} current={data.totals.down} previous={data.previous.down} higherIsBetter={false} />
             {data.by_target.map((t) => (
               <Kpi
                 key={t.target_type}
+                icon={t.target_type === "chat_message" ? MessageSquare : Bug}
                 label={t.target_type === "chat_message" ? "Chat helpful" : "Debug helpful"}
                 value={fmtPct(t.up_rate)}
                 hint={`${t.up + t.down} ratings`}

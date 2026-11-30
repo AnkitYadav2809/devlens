@@ -1,15 +1,16 @@
 import {
-  AlertTriangle, CalendarClock, Check, CheckCircle2, CircleDot, Clock, Flag, Loader2, Pencil, Play, Plus, RotateCcw,
-  Send, Undo2, X,
+  AlertTriangle, AtSign, BookOpenCheck, Bug, CalendarClock, Check, CheckCircle2, CircleDot, Clock, Flag, GitPullRequest,
+  ListPlus, Loader2, Pencil, Play, Plus, Repeat, RotateCcw, Search, Send, Sparkles, Undo2, X,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   api, atLeast, type Role, type TaskActionKind, type TaskEvent, type TaskStatus, type TeamMember, type TeamTask,
 } from "../api";
 import { Dialog, DialogHeader } from "./Dialog";
 import Redacted from "./Redacted";
-import { Alert } from "./ui";
+import { addDays, iso, nextWeekday, parseQuick, similarity, titleFromMessage } from "../taskSmart";
+import { Alert, Avatar } from "./ui";
 
 type Scope = "mine" | "review" | "created" | "all";
 
@@ -40,24 +41,94 @@ function assignable(members: TeamMember[], role: Role) {
   return members.filter((m) => !m.agent && (m.role === "member" || (m.role === "admin" && role === "admin")));
 }
 
+const TEMPLATES: { key: string; label: string; icon: typeof Bug; hue: number; prefix: string; details: string; priority?: TeamTask["priority"] }[] = [
+  { key: "bug", label: "Bug fix", icon: Bug, hue: 350, prefix: "Fix: ", priority: "high",
+    details: "What's broken:\n\nSteps to reproduce:\n1. \n\nDone when:\n- [ ] Fix merged\n- [ ] Test covers it" },
+  { key: "investigate", label: "Investigate", icon: Search, hue: 215, prefix: "Investigate: ",
+    details: "Symptoms:\n\nWhere to look:\n- \n\nDone when: root cause found and written up here." },
+  { key: "postmortem", label: "Postmortem", icon: BookOpenCheck, hue: 262, prefix: "Postmortem: ",
+    details: "- [ ] Timeline\n- [ ] Root cause\n- [ ] What went well / badly\n- [ ] Follow-up actions" },
+  { key: "review", label: "Code review", icon: GitPullRequest, hue: 160, prefix: "Review: ",
+    details: "Link:\n\nFocus on:\n- " },
+  { key: "followup", label: "Follow-up", icon: Repeat, hue: 38, prefix: "Follow up: ", details: "" },
+];
+
+/** Due-date shortcuts, worked out from today. */
+function dueShortcuts() {
+  const now = new Date();
+  const friday = nextWeekday(addDays(now, -1), 5);
+  return [
+    { label: "Today", value: iso(now) },
+    { label: "Tomorrow", value: iso(addDays(now, 1)) },
+    { label: iso(friday) === iso(now) ? "Today (Fri)" : "Friday", value: iso(friday) },
+    { label: "Next Monday", value: iso(nextWeekday(now, 1, now.getDay() === 0)) },
+  ];
+}
+
+function prettyDay(value: string) {
+  return new Date(`${value}T00:00:00`).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+}
+
 export function NewTaskDialog({ projectId, role, me, members, title = "", source, onClose, onCreated }: {
   projectId: string; role: Role; me: string; members: TeamMember[]; title?: string;
+  /** Made from a team message: `title` is then that message's text. */
   source?: { kind: string; id: string }; onClose: () => void; onCreated?: (t: TeamTask) => void;
 }) {
   const people = assignable(members, role);
-  const [what, setWhat] = useState(title.slice(0, 300));
-  const [details, setDetails] = useState("");
+  const fromMessage = Boolean(source) && title.length > 0;
+  const [text, setText] = useState(() => (fromMessage ? titleFromMessage(title) : title).slice(0, 300));
+  const [details, setDetails] = useState(() => (fromMessage ? `From the team chat:\n> ${title.replace(/\n/g, "\n> ")}` : ""));
   const [who, setWho] = useState(me);
   const [due, setDue] = useState("");
   const [priority, setPriority] = useState<TeamTask["priority"]>("normal");
+  // Fields set by hand aren't overwritten by what's read from the title.
+  const [touched, setTouched] = useState<{ who?: boolean; due?: boolean; priority?: boolean }>({});
+  const [template, setTemplate] = useState<string | null>(null);
+  const [load, setLoad] = useState<Record<string, number>>({});
+  const [open, setOpen] = useState<TeamTask[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Who's already busy, and what's already being worked on.
+  useEffect(() => {
+    api.tasks(projectId, "all").then((r) => {
+      setOpen(r.items);
+      const counts: Record<string, number> = {};
+      r.items.forEach((t) => { if (t.assignee_id) counts[t.assignee_id] = (counts[t.assignee_id] ?? 0) + 1; });
+      setLoad(counts);
+    }, () => {});
+  }, [projectId]);
+
+  const parsed = useMemo(() => parseQuick(text, people), [text, people]);
+  useEffect(() => {
+    if (parsed.assigneeId && !touched.who) setWho(parsed.assigneeId);
+    if (parsed.due && !touched.due) setDue(parsed.due);
+    if (parsed.priority && !touched.priority) setPriority(parsed.priority);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [parsed.assigneeId, parsed.due, parsed.priority]);
+
+  const finalTitle = parsed.title;
+  const similar = useMemo(() => finalTitle.length < 8 ? [] :
+    open.map((t) => ({ t, score: similarity(finalTitle, t.title) })).filter((x) => x.score >= 0.45)
+      .sort((x, y) => y.score - x.score).slice(0, 2).map((x) => x.t), [finalTitle, open]);
+  const assignee = people.find((p) => p.id === who);
+
+  const applyTemplate = (key: string) => {
+    const t = TEMPLATES.find((x) => x.key === key)!;
+    const prev = TEMPLATES.find((x) => x.key === template);
+    setTemplate(key);
+    setText((cur) => t.prefix + (prev && cur.startsWith(prev.prefix) ? cur.slice(prev.prefix.length) : cur));
+    if (!details.trim() || TEMPLATES.some((x) => x.details === details)) setDetails(t.details);
+    if (t.priority && !touched.priority) setPriority(t.priority);
+  };
+
   const save = async () => {
+    if (finalTitle.length < 3 || busy) return;
     setBusy(true);
     setError(null);
     try {
       const t = await api.createTask(projectId, {
-        title: what.trim(), description: details.trim() || null, assignee_id: who, due_date: due || null, priority,
+        title: finalTitle, description: details.trim() || null, assignee_id: who, due_date: due || null, priority,
         source_kind: source?.kind, source_id: source?.id,
       });
       onCreated?.(t);
@@ -67,53 +138,119 @@ export function NewTaskDialog({ projectId, role, me, members, title = "", source
       setBusy(false);
     }
   };
+
   return (
     <Dialog label="New task" onClose={onClose}>
-      <DialogHeader title="New task" subtitle="They'll be notified. You (or an admin) sign it off when they say it's done."
-        onClose={onClose} />
-      <div className="stack task-form">
-        <label>
-          What needs doing
-          <input autoFocus value={what} maxLength={300} onChange={(e) => setWhat(e.target.value)}
-            placeholder="e.g. Fix the flaky checkout test" />
-        </label>
-        <label>
-          Details <span className="hint">(optional)</span>
-          <textarea rows={3} value={details} maxLength={4000} onChange={(e) => setDetails(e.target.value)}
-            placeholder="Context, links, what done looks like" />
-        </label>
-        <div className="task-form-row">
-          <label>
-            Assign to
-            <select value={who} onChange={(e) => setWho(e.target.value)}>
-              {people.map((m) => (
-                <option key={m.id} value={m.id}>{m.id === me ? `${m.name} (you)` : m.name}{m.role === "admin" ? " · admin" : ""}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Due
-            <input type="date" min={today()} value={due} onChange={(e) => setDue(e.target.value)} />
-          </label>
-          <label>
-            Priority
-            <select value={priority} onChange={(e) => setPriority(e.target.value as TeamTask["priority"])}>
-              <option value="low">Low</option>
-              <option value="normal">Normal</option>
-              <option value="high">High</option>
-            </select>
-          </label>
+      <div className="nt" onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); } }}>
+        <header className="nt-head">
+          <span className="nt-icon"><ListPlus size={20} /></span>
+          <div className="grow">
+            <h2>New task</h2>
+            <p className="hint">{fromMessage ? "From a team message. " : ""}They're notified, and you sign it off when they say it's done.</p>
+          </div>
+          <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}><X size={18} /></button>
+        </header>
+
+        <div className="nt-templates" role="group" aria-label="Templates">
+          {TEMPLATES.map(({ key, label, icon: Icon, hue }) => (
+            <button key={key} type="button" className={`nt-template ${template === key ? "on" : ""}`} style={{ ["--hue" as string]: hue }}
+              onClick={() => applyTemplate(key)}>
+              <Icon size={14} /> {label}
+            </button>
+          ))}
         </div>
-        {role !== "admin" && <p className="hint">Admins aren't listed: members can't assign them work. Ask in chat instead.</p>}
+
+        <div className="nt-title">
+          <input autoFocus value={text} maxLength={300} onChange={(e) => setText(e.target.value)}
+            placeholder="What needs doing? Try: Fix flaky login test @name friday !high" />
+          <div className="nt-detected" aria-live="polite">
+            {parsed.assigneeText && assignee && <span className="nt-chip who"><AtSign size={12} /> {assignee.name}</span>}
+            {parsed.dueText && parsed.due && <span className="nt-chip due"><CalendarClock size={12} /> {prettyDay(parsed.due)}</span>}
+            {parsed.priorityText && parsed.priority && <span className={`nt-chip pr-${parsed.priority}`}><Flag size={12} /> {parsed.priority}</span>}
+            {(parsed.assigneeText || parsed.dueText || parsed.priorityText)
+              ? <span className="hint">Saved as “{finalTitle || "…"}”</span>
+              : <span className="hint"><Sparkles size={12} /> Type @name, a day like “friday” or “in 3 days”, and !high: they're filled in for you.</span>}
+          </div>
+        </div>
+
+        {similar.length > 0 && (
+          <div className="nt-similar">
+            <AlertTriangle size={15} />
+            <div>
+              <strong>Looks like this is already open</strong>
+              {similar.map((t) => <span key={t.id}>“{t.title}” · {t.assignee ?? "nobody"} · {STATUS[t.status]}</span>)}
+            </div>
+          </div>
+        )}
+
+        <div className="nt-section">
+          <span className="nt-label">Assign to</span>
+          <div className="nt-people">
+            {people.map((m) => (
+              <button key={m.id} type="button" className={`nt-person ${who === m.id ? "on" : ""}`}
+                onClick={() => { setWho(m.id); setTouched((t) => ({ ...t, who: true })); }}>
+                <Avatar label={m.name} small />
+                <span className="nt-person-text">
+                  <strong>{m.id === me ? "Me" : m.name}</strong>
+                  <span>{load[m.id] ? `${load[m.id]} open` : "free"}{m.role === "admin" ? " · admin" : ""}</span>
+                </span>
+                {who === m.id && <Check size={14} className="nt-person-check" />}
+              </button>
+            ))}
+          </div>
+          {role !== "admin" && <span className="hint">Members can't assign work to admins, so they aren't listed.</span>}
+        </div>
+
+        <div className="nt-row">
+          <div className="nt-section">
+            <span className="nt-label">Due</span>
+            <div className="nt-due">
+              {dueShortcuts().map((d) => (
+                <button key={d.label} type="button" className={`nt-pill ${due === d.value ? "on" : ""}`}
+                  onClick={() => { setDue(due === d.value ? "" : d.value); setTouched((t) => ({ ...t, due: true })); }}>
+                  {d.label}
+                </button>
+              ))}
+              <input type="date" min={today()} value={due} aria-label="Pick a date"
+                onChange={(e) => { setDue(e.target.value); setTouched((t) => ({ ...t, due: true })); }} />
+            </div>
+          </div>
+          <div className="nt-section">
+            <span className="nt-label">Priority</span>
+            <div className="nt-priority" role="radiogroup" aria-label="Priority">
+              {(["low", "normal", "high"] as const).map((p) => (
+                <button key={p} type="button" role="radio" aria-checked={priority === p} className={`pr-${p} ${priority === p ? "on" : ""}`}
+                  onClick={() => { setPriority(p); setTouched((t) => ({ ...t, priority: true })); }}>
+                  <Flag size={13} /> {p[0].toUpperCase() + p.slice(1)}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="nt-section">
+          <span className="nt-label">Details <span className="hint">optional</span></span>
+          <textarea rows={4} value={details} maxLength={4000} onChange={(e) => setDetails(e.target.value)}
+            placeholder="Context, links, and what done looks like" />
+        </div>
+
         {error && <Alert kind="error">{error}</Alert>}
-      </div>
-      <div className="dialog-footer">
-        <div className="row">
-          <button className="ghost" onClick={onClose}>Cancel</button>
-          <button onClick={save} disabled={busy || what.trim().length < 3}>
+
+        <footer className="nt-foot">
+          <span className="nt-summary">
+            {assignee && <Avatar label={assignee.name} small />}
+            <span>
+              <strong>{assignee ? (assignee.id === me ? "You" : assignee.name) : "Someone"}</strong>
+              {due ? ` · due ${prettyDay(due)}` : " · no due date"}
+              {priority !== "normal" && ` · ${priority} priority`}
+            </span>
+          </span>
+          <span className="hint nt-kbd">Ctrl + Enter</span>
+          <button type="button" className="ghost" onClick={onClose}>Cancel</button>
+          <button type="button" onClick={save} disabled={busy || finalTitle.length < 3}>
             {busy ? <Loader2 size={14} className="spin" /> : <Plus size={14} />} Create task
           </button>
-        </div>
+        </footer>
       </div>
     </Dialog>
   );
@@ -418,7 +555,8 @@ export default function TeamTasks({ projectId, role, me, members, version, onOpe
         <ul className="team-task-list">
           {tasks.map((t) => (
             <li key={t.id}>
-              <button className={`task-row ${t.overdue ? "overdue" : ""}`} onClick={() => onOpen(t.id)}>
+              <button className={`task-row s-${t.status} ${t.overdue ? "overdue" : ""}`} onClick={() => onOpen(t.id)}>
+                {t.assignee && <Avatar label={t.assignee} small />}
                 <span className="task-row-top">
                   <StatusChip status={t.status} />
                   {t.priority === "high" && <span className="task-priority p-high"><Flag size={10} /> high</span>}

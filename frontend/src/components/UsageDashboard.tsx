@@ -1,4 +1,4 @@
-import { Download, Pencil, Wallet, X } from "lucide-react";
+import { AlertTriangle, Coins, Download, Pencil, Timer, Wallet, X, Zap } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { api, type Budget, type UsageInsights, type UsageRequest } from "../api";
@@ -171,16 +171,18 @@ export default function UsageDashboard() {
       ) : (
         <div className={loading ? "refetching" : undefined}>
           <div className="kpis">
-            <Kpi label="Requests" value={fmtInt(t!.requests)} current={t!.requests} previous={p!.requests} hint="vs previous period" />
+            <Kpi icon={Zap} label="Requests" value={fmtInt(t!.requests)} current={t!.requests} previous={p!.requests} hint="vs previous period" />
             <Kpi
+              icon={Coins}
               label="Tokens"
               value={fmtCompact(t!.tokens)}
               current={t!.tokens}
               previous={p!.tokens}
               hint={`${fmtCompact(t!.prompt_tokens)} in · ${fmtCompact(t!.completion_tokens)} out`}
             />
-            <Kpi label="Cost" value={fmtMoney(t!.cost)} current={t!.cost} previous={p!.cost} higherIsBetter={false} hint="at current prices" />
+            <Kpi icon={Wallet} label="Cost" value={fmtMoney(t!.cost)} current={t!.cost} previous={p!.cost} higherIsBetter={false} hint="at current prices" />
             <Kpi
+              icon={Timer}
               label="Response time"
               value={fmtMs(t!.avg_latency_ms)}
               current={t!.avg_latency_ms}
@@ -189,6 +191,7 @@ export default function UsageDashboard() {
               hint={`p95 ${fmtMs(t!.p95_latency_ms)}`}
             />
             <Kpi
+              icon={AlertTriangle}
               label="Failed calls"
               value={fmtPct(t!.error_rate)}
               current={t!.error_rate}

@@ -1,3 +1,4 @@
+import type { LucideIcon } from "lucide-react";
 import { BarChart3, Table2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
@@ -393,9 +394,12 @@ export function Kpi({
   current,
   higherIsBetter = null,
   hint,
+  icon: Icon,
 }: {
   label: string;
   value: string;
+  /** A small icon chip beside the label. */
+  icon?: LucideIcon;
   current?: number | null;
   previous?: number | null;
   // null: a change is neither good nor bad (e.g. more requests), so it isn't colored.
@@ -416,7 +420,10 @@ export function Kpi({
   }
   return (
     <div className="kpi">
-      <span className="kpi-label">{label}</span>
+      <span className="kpi-top">
+        <span className="kpi-label">{label}</span>
+        {Icon && <span className="kpi-icon" aria-hidden><Icon size={15} /></span>}
+      </span>
       <span className="kpi-value">{value}</span>
       <span className="kpi-foot">
         {delta}

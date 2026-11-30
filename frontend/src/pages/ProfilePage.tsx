@@ -5,7 +5,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { api, tokenStore, type ApiToken, type MyProject } from "../api";
 import { useAuth } from "../auth";
 import TopBar from "../components/TopBar";
-import { Alert, Avatar, PageHeader } from "../components/ui";
+import { Alert, Avatar, PageHeader, ProjectTile } from "../components/ui";
 
 function Section({ icon, title, hint, children }: { icon: ReactNode; title: string; hint?: string; children: ReactNode }) {
   return (
@@ -194,7 +194,7 @@ function ProjectsSection() {
         <ul className="list">
           {projects.map((p) => (
             <li key={p.id} className="list-item wrap">
-              <span className="tile sm">{p.name.slice(0, 2)}</span>
+              <ProjectTile name={p.name} small />
               <Link to={`/projects/${p.id}`} className="grow">
                 {p.name}
               </Link>

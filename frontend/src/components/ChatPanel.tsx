@@ -1,23 +1,5 @@
 import {
-  AlertTriangle,
-  ArrowUp,
-  Check,
-  CheckCircle2,
-  Circle,
-  Copy,
-  CornerDownRight,
-  FileText,
-  Lightbulb,
-  ListChecks,
-  Loader2,
-  MessageSquare,
-  PanelLeft,
-  Plus,
-  RotateCcw,
-  Square,
-  Trash2,
-  Users,
-  Volume2,
+  AlertTriangle, ArrowUp, Check, CheckCircle2, Circle, Copy, CornerDownRight, FileText, Lightbulb, ListChecks, Loader2, Lock, MessageSquare, PanelLeft, Plus, RotateCcw, Square, SquarePen, Trash2, Users, Volume2,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -637,14 +619,17 @@ export default function ChatPanel({
       </div>
 
       <aside className={listOpen ? "chat-list open" : "chat-list"}>
-        <button onClick={() => open()} disabled={busy}>
-          <Plus size={16} /> New chat
-        </button>
+        <div className="chat-list-head">
+          <strong>Chats</strong>
+          <button className="chat-new" onClick={() => open()} disabled={busy} title="New chat">
+            <SquarePen size={15} /> New
+          </button>
+        </div>
         {conversations.length > 0 ? (
           <ul>
             {conversations.map((c) => (
               <li key={c.id} className={c.id === conversationId ? "active" : ""}>
-                <MessageSquare size={14} className="muted" />
+                <span className="chat-item-icon"><MessageSquare size={14} /></span>
                 <button className="link left" disabled={busy} onClick={() => open(c.id)} title={c.title}>
                   {c.title}
                 </button>
@@ -657,23 +642,24 @@ export default function ChatPanel({
         ) : (
           <p className="hint">No conversations yet.</p>
         )}
-        <p className="hint">Your chats are private to you.</p>
+        <p className="hint chat-private"><Lock size={12} /> Your chats are private to you.</p>
       </aside>
 
       <section className="chat-main">
         <div className="chat-scroll" ref={scroller}>
           {messages.length === 0 ? (
             <div className="welcome">
-              <LogoMark size={22} />
+              <span className="welcome-logo"><LogoMark size={30} /></span>
               <h1>Ask anything about {projectName}</h1>
               <p>
                 Answers come only from this project's imported knowledge, with numbered sources. Secrets and personal
                 data stay redacted.
               </p>
               <div className="starter-grid">
-                {STARTERS.map(({ icon: Icon, title, text }) => (
-                  <button key={title} className="starter" disabled={busy} onClick={() => send(title)}>
-                    <Icon size={18} />
+                {STARTERS.map(({ icon: Icon, title, text }, i) => (
+                  <button key={title} className="starter" disabled={busy} onClick={() => send(title)}
+                    style={{ ["--hue" as string]: [215, 18, 262, 160][i % 4] }}>
+                    <span className="starter-icon"><Icon size={18} /></span>
                     {title}
                     <span>{text}</span>
                   </button>

@@ -1,4 +1,4 @@
-import { AlertOctagon, BookOpen, Database, HelpCircle, Loader2, Mail, Send, Siren } from "lucide-react";
+import { AlertOctagon, BookOpen, Bug, Database, HelpCircle, Loader2, Mail, MessageSquare, Send, Siren, ThumbsUp, Wallet } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -174,9 +174,10 @@ export default function OverviewPanel({ projectId, role }: { projectId: string; 
       </div>
 
       <div className="kpis">
-        <Kpi label="Chat questions" value={fmtInt(cur.questions)} current={cur.questions} previous={prev.questions} hint="vs previous period" />
-        <Kpi label="Debug analyses" value={fmtInt(cur.debug_runs)} current={cur.debug_runs} previous={prev.debug_runs} />
+        <Kpi icon={MessageSquare} label="Chat questions" value={fmtInt(cur.questions)} current={cur.questions} previous={prev.questions} hint="vs previous period" />
+        <Kpi icon={Bug} label="Debug analyses" value={fmtInt(cur.debug_runs)} current={cur.debug_runs} previous={prev.debug_runs} />
         <Kpi
+          icon={ThumbsUp}
           label="Helpful answers"
           value={fmtPct(cur.helpful_rate)}
           current={cur.helpful_rate}
@@ -184,8 +185,9 @@ export default function OverviewPanel({ projectId, role }: { projectId: string; 
           higherIsBetter
           hint={`${cur.up + cur.down} ratings`}
         />
-        <Kpi label="Open incidents" value={fmtInt(data.incidents.open)} hint={data.incidents.open ? "needs attention" : "all clear"} />
+        <Kpi icon={Siren} label="Open incidents" value={fmtInt(data.incidents.open)} hint={data.incidents.open ? "needs attention" : "all clear"} />
         <Kpi
+          icon={Wallet}
           label="Spend this month"
           value={fmtMoney(budget.month_cost)}
           hint={share !== null ? `${fmtPct(share)} of budget` : `${fmtCompact(budget.month_tokens)} tokens`}

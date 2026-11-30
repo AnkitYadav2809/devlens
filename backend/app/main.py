@@ -23,6 +23,7 @@ from app.api.v1.postmortems import router as postmortems_router
 from app.api.v1.issues import router as issues_router
 from app.api.v1.learning import router as learning_router
 from app.api.v1.mcp_access import router as mcp_access_router
+from app.api.v1.home import router as home_router
 from app.api.v1.notifications import router as notifications_router
 from app.api.v1.media import router as media_router
 from app.api.v1.insights import router as insights_router
@@ -83,6 +84,7 @@ app.add_middleware(RequestContextMiddleware)
 setup_tracing("devlens-api", app=app, engine=engine)
 app.include_router(auth_router, prefix="/api/v1")
 app.include_router(projects_router, prefix="/api/v1")
+app.include_router(home_router, prefix="/api/v1")
 app.include_router(imports_router, prefix="/api/v1")
 app.include_router(debug_router, prefix="/api/v1")
 app.include_router(actions_router, prefix="/api/v1")

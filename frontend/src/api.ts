@@ -844,6 +844,21 @@ export interface Learning {
   gap_suggestions: { key: string; title: string; why: string; action: "connectors" | "import"; questions: number; examples: string[] }[];
 }
 
+/** The home page: each project's vitals, your work across projects, and setup progress. */
+export interface HomeTask {
+  id: string; title: string; status: TaskStatus; priority: "low" | "normal" | "high"; project_id: string; project: string;
+  due_date: string | null; extension: boolean; overdue: boolean;
+}
+export interface Home {
+  projects: {
+    id: string; members: number; documents: number; connectors: number; open_incidents: number;
+    my_open_tasks: number; unread_team: number; last_activity_at: string | null;
+  }[];
+  my_tasks: HomeTask[];
+  to_review: HomeTask[];
+  setup: { knowledge: boolean; connector: boolean; teammates: boolean; asked: boolean };
+}
+
 export interface AppNotification {
   id: string;
   project_id: string | null;
@@ -1248,6 +1263,7 @@ export const api = {
   }) => request<TeamTask>("PATCH", `/projects/${projectId}/tasks/${taskId}`, body),
   taskAction: (projectId: string, taskId: string, action: TaskActionKind, note?: string, due_date?: string) =>
     request<TeamTask>("POST", `/projects/${projectId}/tasks/${taskId}/actions`, { action, note: note || null, due_date: due_date || null }),
+  home: () => request<Home>("GET", "/home"),
   notifications: (unread = false) =>
     request<{ unread: number; items: AppNotification[] }>("GET", `/notifications${unread ? "?unread=true" : ""}`),
   readNotification: (id: string) => request<void>("POST", `/notifications/${id}/read`),

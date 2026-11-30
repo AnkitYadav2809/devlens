@@ -13,6 +13,7 @@ import {
   Plus,
   RefreshCw,
   ShieldCheck,
+  Check,
   Trash2,
   Unplug,
 } from "lucide-react";
@@ -32,8 +33,8 @@ import { openSignIn, SignInCancelled, type SignInHandle, type SignInResult } fro
 import { RepoCi, useCi } from "./CiStatus";
 import { Dialog, DialogHeader } from "./Dialog";
 import FolderPicker from "./FolderPicker";
-import { LogoPlate } from "./SourceLogo";
-import { Alert, EmptyState } from "./ui";
+import SourceLogo, { LogoPlate } from "./SourceLogo";
+import { Alert } from "./ui";
 
 interface Field {
   key: string;
@@ -274,19 +275,22 @@ function ConnectorForm({
   kinds,
   existing,
   returned,
+  initialKind,
   onSaved,
   onCancel,
 }: {
   projectId: string;
   kinds: ConnectorKinds;
   existing?: Connector;
+  /** Picked from the gallery: skip the "which source" step. */
+  initialKind?: ConnectorKind;
   /** Back from a provider's sign-in page. */
   returned?: SignInResult;
   onSaved: (c: Connector) => void;
   onCancel: () => void;
 }) {
-  const [kind, setKind] = useState<ConnectorKind | null>(existing?.kind ?? returned?.kind ?? null);
-  const [name, setName] = useState(existing?.name ?? returned?.name ?? "");
+  const [kind, setKind] = useState<ConnectorKind | null>(existing?.kind ?? returned?.kind ?? initialKind ?? null);
+  const [name, setName] = useState(existing?.name ?? returned?.name ?? (initialKind ? kinds.kinds[initialKind].label : ""));
   const [values, setValues] = useState<Record<string, string | boolean>>(() => {
     const v: Record<string, string | boolean> = { index_code: true };
     for (const [k, val] of Object.entries(existing?.config ?? {})) v[k] = typeof val === "boolean" ? val : configText(val);
@@ -726,7 +730,7 @@ function ConnectorCard({
   };
 
   return (
-    <article className={`card connector${disconnected ? " is-disconnected" : ""}`}>
+    <article className={`card connector src-${c.kind}${disconnected ? " is-disconnected" : ""}`}>
       <header className="connector-head">
         <LogoPlate kind={c.kind} />
         <div className="connector-title">
@@ -836,6 +840,7 @@ export default function ConnectorsPanel({ projectId, role }: { projectId: string
   const [connectors, setConnectors] = useState<Connector[] | null>(null);
   const [kinds, setKinds] = useState<ConnectorKinds | null>(null);
   const [editing, setEditing] = useState<Connector | "new" | null>(null);
+  const [newKind, setNewKind] = useState<ConnectorKind | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const location = useLocation();
   const navigate = useNavigate();
@@ -889,8 +894,10 @@ export default function ConnectorsPanel({ projectId, role }: { projectId: string
           kinds={kinds}
           existing={editing === "new" ? undefined : editing}
           returned={returned}
+          initialKind={editing === "new" ? newKind : undefined}
           onCancel={() => {
             setEditing(null);
+            setNewKind(undefined);
             setReturned(undefined);
           }}
           onSaved={(c) => {
@@ -900,59 +907,75 @@ export default function ConnectorsPanel({ projectId, role }: { projectId: string
           }}
         />
       )}
-      {admin && connectors.length > 0 && (
-        <div>
-          <button
-            onClick={() => {
-              setReturned(undefined);
-              setEditing("new");
-            }}
-          >
-            <Plus size={16} /> Connect a source
-          </button>
-        </div>
-      )}
-      {connectors.length === 0 ? (
-        <EmptyState icon={Plug} title="No sources connected">
-          <div className="logo-row" aria-hidden="true">
-            {(Object.keys(KINDS) as ConnectorKind[]).map((k) => (
-              <LogoPlate key={k} kind={k} size="sm" />
+      {connectors.length > 0 && (
+        <section className="stack">
+          <div className="section-title">
+            <h2>Connected</h2>
+            <span className="badge">{connectors.length}</span>
+            <span className="hint">
+              {connectors.reduce((n, c) => n + c.documents, 0).toLocaleString()} documents kept in sync
+            </span>
+          </div>
+          <div className="connector-grid">
+            {connectors.map((c) => (
+              <ConnectorCard
+                key={c.id}
+                connector={c}
+                projectId={projectId}
+                role={role}
+                syncMinutes={kinds.sync_minutes}
+                onChange={(next) => replace(c.id, next)}
+                onEdit={() => {
+                  setReturned(undefined);
+                  setEditing(c);
+                }}
+              />
             ))}
           </div>
-          <p>
-            Connect Slack, GitHub, Jira, Google Drive or a code folder, and DevLens keeps this project's knowledge
-            up to date by itself.
-            {!admin && " Ask a project admin to add one."}
-          </p>
-          {admin && (
-            <button
-              onClick={() => {
-                setReturned(undefined);
-                setEditing("new");
-              }}
-            >
-              <Plus size={16} /> Connect a source
-            </button>
-          )}
-        </EmptyState>
-      ) : (
-        <div className="connector-grid">
-        {connectors.map((c) => (
-          <ConnectorCard
-            key={c.id}
-            connector={c}
-            projectId={projectId}
-            role={role}
-            syncMinutes={kinds.sync_minutes}
-            onChange={(next) => replace(c.id, next)}
-            onEdit={() => {
-              setReturned(undefined);
-              setEditing(c);
-            }}
-          />
-        ))}
-        </div>
+        </section>
       )}
+
+      <section className="stack">
+        <div className="section-title">
+          <h2>{connectors.length ? "Add another source" : "Connect your first source"}</h2>
+          <span className="hint">DevLens keeps this project's knowledge up to date by itself, every {kinds.sync_minutes} minutes.</span>
+        </div>
+        <div className="source-gallery">
+          {(Object.keys(KINDS) as ConnectorKind[]).map((k) => {
+            const count = connectors.filter((c) => c.kind === k).length;
+            const unavailable = k === "code" && kinds.code_roots.length === 0;
+            return (
+              <article key={k} className={`source-card src-${k}`}>
+                <div className="source-card-top">
+                  <span className="source-logo"><SourceLogo kind={k} size={30} /></span>
+                  {count > 0 && <span className="source-count"><Check size={12} /> {count} connected</span>}
+                </div>
+                <strong>{kinds.kinds[k].label}</strong>
+                <p>{KINDS[k].blurb}</p>
+                <div className="source-card-foot">
+                  {kinds.oauth[k] && <span className="kind-chip"><LogIn size={11} /> One-click sign-in</span>}
+                  {admin ? (
+                    <button
+                      className={count ? "secondary small" : "small"}
+                      disabled={unavailable}
+                      title={unavailable ? "Set CODE_ROOTS in the backend's .env first" : undefined}
+                      onClick={() => {
+                        setReturned(undefined);
+                        setNewKind(k);
+                        setEditing("new");
+                      }}
+                    >
+                      <Plus size={14} /> {count ? "Add" : "Connect"}
+                    </button>
+                  ) : (
+                    <span className="hint">Admins connect sources</span>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </section>
       <p className="hint">
         Synced items show up in <Link to="../knowledge">Knowledge</Link> with a link back to where they came from.
         Tokens are stored encrypted and never shown again.
