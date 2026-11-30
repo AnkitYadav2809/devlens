@@ -16,3 +16,6 @@ backend/models/
 # Production secrets and database backups
 deploy/.env.production
 backups/
+
+# Personal interview prep, kept local
+docs/interview-guide.md
