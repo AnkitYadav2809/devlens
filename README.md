@@ -691,9 +691,18 @@ model output, so:
 
 - a run's checkpoints are deleted as soon as it finishes;
 - deleting a run (`DELETE /projects/{id}/debug-runs/{run_id}`) deletes its checkpoints;
-- if the graph crashes, the run is marked `error` and its checkpoints are kept for diagnosis
-  until an hourly sweep removes them after `CHECKPOINT_RETENTION_HOURS`. The same sweep marks
-  runs stuck in `running` as `abandoned` and deletes expired import previews.
+- if the graph crashes or its model call fails, the run is marked `error` and its checkpoints
+  are kept until an hourly sweep removes them after `CHECKPOINT_RETENTION_HOURS`. The same sweep
+  marks runs stuck in `running` as `abandoned` and deletes expired import previews.
+
+While its checkpoints are kept, a failed run can be **resumed** instead of asked again:
+- A run that fails keeps its checkpoints, and its author or an admin can **resume** it
+  (`POST /projects/{id}/debug-runs/{run_id}/resume`, or **Resume** in Debug and Debug history).
+  A run cut off partway carries on from where it stopped; a run whose model call failed (a
+  timeout or unusable output) carries on from the state saved just before that call. Either
+  way the evidence and earlier steps are kept and only the failed step runs again.
+- With `DEBUG_RUNS_IN_WORKER=false` (runs in the API process), runs a restart cut off are
+  started again when the API comes back.
 
 ## Setup
 
@@ -759,7 +768,6 @@ LangGraph's checkpoint tables are created by the checkpointer itself, not by Ale
 ## Still to build
 
 - **Phase 3b:** Google/Microsoft sign-in to DevLens itself; Jira Server/Data Center; OCR for scanned PDFs.
-- **Resuming interrupted runs** from their checkpoints (they are kept, but nothing resumes them).
 - **Encrypted checkpoints** (LangGraph's `EncryptedSerializer`) as defense in depth.
 - **PII fixtures and evaluation metrics:** names of people who are neither senders nor
   @mentioned still depend on the NER model, which is why the import preview asks the user to

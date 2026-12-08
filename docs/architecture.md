@@ -232,7 +232,13 @@ member can attach to `GET …/debug-runs/{id}/events` from the start while it ru
 
 - An API restart or deploy doesn't stop a run.
 - If the worker dies, arq retries the job and LangGraph resumes from its Postgres checkpoint.
-- Checkpoints are deleted when the run ends. An hourly sweep removes leftovers after
+- A failed run (a crash, or a model call that timed out) keeps its checkpoints and can be
+  resumed (`POST …/debug-runs/{id}/resume`): from where it stopped, or from the state saved
+  just before the failed model call, found in LangGraph's checkpoint history. Evidence and
+  earlier steps are kept; only the failed step runs again.
+- In-process runs (`DEBUG_RUNS_IN_WORKER=false`) that a restart cut off start again when the
+  API comes back.
+- Checkpoints are deleted when the run succeeds. An hourly sweep removes leftovers after
   `CHECKPOINT_RETENTION_HOURS`.
 
 **"Seen before"** runs alongside: a vector match of the question against published

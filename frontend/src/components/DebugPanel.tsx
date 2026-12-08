@@ -1,4 +1,4 @@
-import { Bot, CheckCircle2, Circle, History, Loader2, PenLine, Search, ShieldCheck, Zap } from "lucide-react";
+import { Bot, CheckCircle2, Circle, History, Loader2, PenLine, RotateCcw, Search, ShieldCheck, Zap } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
@@ -158,6 +158,8 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
   // Where an issue could be filed; null until known. Without any, the option is unavailable.
   const [issueTargets, setIssueTargets] = useState<number | null>(null);
   const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
+  // The run that just failed on screen, so it can be resumed from where it stopped.
+  const [failedRun, setFailedRun] = useState<string | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   // The run on screen, kept for this tab so a reload picks it up again.
   const runKey = `devlens.debugRun.${projectId}`;
@@ -234,6 +236,18 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
     await follow((signal) => api.debugStream(projectId, question, signal, mode, mode === "investigate" && proposeIssue && issueTargets !== 0), mode);
   }
 
+  /** Carry on the failed run from its last checkpoint: the work already done isn't repeated. */
+  async function resume(runId: string) {
+    try {
+      await api.resumeRun(projectId, runId);
+    } catch (err) {
+      setFailedRun(null);
+      setError((err as Error).message);
+      return;
+    }
+    await follow((signal) => api.debugRunEvents(projectId, runId, signal), runMode, true);
+  }
+
   /** Show a run's progress: a new one, or one already going (after a reload, or from history). */
   async function follow(open: (signal: AbortSignal) => AsyncGenerator<DebugEvent>, runMode: DebugMode, resumed = false) {
     abort.current?.abort();
@@ -250,6 +264,7 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
     setQueued(false);
     setApproval(null);
     setOutcome(null);
+    setFailedRun(null);
     if (!resumed) setSeenBefore(null);
     let runId: string | null = null;
     try {
@@ -298,11 +313,14 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
           setDraft(ev.data);
         } else if (ev.event === "done") {
           setResult(ev.data);
+          // The model call failed (a timeout, say): the run can carry on from that step.
+          if (ev.data.status === "error") setFailedRun(runId);
           setElapsed(resumed ? null : ev.data.elapsed_ms);
           setDraft(null);
           forget();
         } else if (ev.event === "error") {
           setError(ev.data.detail);
+          setFailedRun(runId);
           forget();
         }
       }
@@ -451,6 +469,14 @@ export default function DebugPanel({ projectId, role }: { projectId: string; rol
         />
       )}
       {error && <Alert kind="error">{error}</Alert>}
+      {failedRun && !busy && (
+        <div className="row">
+          <button className="secondary" onClick={() => resume(failedRun)}>
+            <RotateCcw size={14} /> Resume from where it stopped
+          </button>
+          <span className="muted small">Keeps the evidence it already found; only the failed step runs again.</span>
+        </div>
+      )}
       {result && (
         <>
           {elapsed !== null && <p className="hint">Finished in {Math.round(elapsed / 1000)} s.</p>}

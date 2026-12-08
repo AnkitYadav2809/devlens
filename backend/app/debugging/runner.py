@@ -9,6 +9,10 @@ Runs execute in the worker (DEBUG_RUNS_IN_WORKER, the default), not in the API p
   its events (GET .../debug-runs/{id}/events) from the start, at any time while it runs.
 - If the worker stops mid-run, arq runs the job again and LangGraph resumes from its last
   checkpoint rather than starting over.
+- A run that failed (a model timeout, say) keeps its checkpoint, so its author or an admin can
+  resume it from the step that failed (POST .../debug-runs/{id}/resume) instead of asking again.
+- Runs in the API process (DEBUG_RUNS_IN_WORKER=false) that a restart cut off are started again
+  when the API comes back (see recover_in_process in app/api/v1/debug.py).
 - Events are the same as before: status, agent_step, draft (all already redacted), then done
   or error. The stream is kept for an hour after the run ends, then expires; the result itself
   is in debug_runs.
@@ -19,7 +23,7 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 
 from redis.exceptions import RedisError
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 
 from app.ai.usage import usage_scope
 from app.core.rate_limit import get_redis
@@ -37,6 +41,44 @@ FINAL_EVENTS = ("done", "error")
 
 def events_key(run_id: str) -> str:
     return f"devlens:run:{run_id}:events"
+
+
+# A run in one of these states can be resumed, if its checkpoint is still there.
+RESUMABLE_STATUSES = ("error", "abandoned")
+
+
+async def resumable_ids(run_ids: list[str]) -> set[str]:
+    """Which of these runs still have a checkpoint. Finished runs delete theirs, and the
+    retention sweep removes the rest after CHECKPOINT_RETENTION_HOURS."""
+    if not run_ids:
+        return set()
+    async with SessionLocal() as session:
+        rows = await session.scalars(
+            text("SELECT DISTINCT thread_id FROM checkpoints WHERE thread_id = ANY(:ids)"), {"ids": run_ids}
+        )
+        return set(rows.all())
+
+
+async def reopen(graph, run_id: str) -> str | None:
+    """Make a failed run resumable: mark it running again and clear its old event stream.
+
+    Returns why it can't be resumed, or None when it's ready to launch. The status change is
+    conditional, so two people pressing Resume at once start it only once.
+    """
+    if await resume_point(graph, run_id) is None:
+        return "Nothing was saved to resume this run from. Ask the question again."
+    async with SessionLocal() as session:
+        claimed = await session.execute(
+            update(DebugRun)
+            .where(DebugRun.id == run_id, DebugRun.status.in_(RESUMABLE_STATUSES))
+            .values(status="running")
+        )
+        await session.commit()
+    if not claimed.rowcount:
+        return "Only a failed or interrupted run can be resumed."
+    # The old stream ends in "error"; readers re-attaching must not stop there.
+    await get_redis().delete(events_key(run_id))
+    return None
 
 
 async def publish(run_id: str, event: dict) -> None:
@@ -86,6 +128,27 @@ async def _stored_result(run_id: str) -> dict | None:
             "steps": run.steps if run.mode == "investigate" else None}
 
 
+async def resume_point(graph, run_id: str):
+    """Where a run can carry on from, as (config, saved state), or None if it can't.
+
+    - Cut off partway (a crash, a stopped worker): from where it stopped.
+    - Ended because a model call failed (a timeout, unusable output): from the saved state just
+      before that step, so the evidence and earlier steps are kept and only the model call
+      runs again. Both graphs mark that failure with error == "model_error"; LangGraph keeps
+      every intermediate state, newest first in the history.
+    """
+    config = {"configurable": {"thread_id": run_id}}
+    snapshot = await graph.aget_state(config)
+    if snapshot.next:
+        return config, snapshot
+    if (snapshot.values or {}).get("status") != "error":
+        return None
+    async for earlier in graph.aget_state_history(config):
+        if earlier.next and (earlier.values or {}).get("error") != "model_error":
+            return earlier.config, earlier
+    return None
+
+
 async def run_graph(
     graph, checkpointer, *, project_id: str, user_id: str, run_id: str, question: str, mode: str = "quick",
     on_event: Callable[[dict], Awaitable[None]] | None = None, propose_issue: bool = False, resume=None,
@@ -95,14 +158,16 @@ async def run_graph(
     `resume` continues a graph paused for approval. A graph that pauses returns with
     status "awaiting_approval" and keeps its checkpoint.
     """
-    config = {"configurable": {"thread_id": run_id}}
-    snapshot = await graph.aget_state(config)
+    config = thread = {"configurable": {"thread_id": run_id}}
+    snapshot = await graph.aget_state(thread)
+    point = None if resume is not None else await resume_point(graph, run_id)
     if resume is not None:
         from langgraph.types import Command
 
         start = Command(resume=resume)
-    elif snapshot.next:
-        # A previous attempt stopped partway (the worker restarted): carry on from there.
+    elif point:
+        # A previous attempt stopped partway, or its model call failed: carry on from there.
+        config, snapshot = point
         logger.info("Resuming run %s at %s", run_id, ", ".join(snapshot.next))
         start = None
     else:
@@ -123,9 +188,13 @@ async def run_graph(
             await session.execute(update(DebugRun).where(DebugRun.id == run_id).values(status="error"))
             await session.commit()
         raise
-    if (await graph.aget_state(config)).next:
+    if (await graph.aget_state(thread)).next:
         # Paused for a person's decision: the checkpoint is what it resumes from.
         return {**final, "status": "awaiting_approval"}
+    if final.get("status") == "error":
+        # The model call failed: keep the checkpoints so the run can be resumed from that step
+        # (the retention sweep removes them after CHECKPOINT_RETENTION_HOURS).
+        return final
     # The result is persisted in debug_runs; the intermediate state isn't needed any more.
     await checkpointer.adelete_thread(run_id)
     return final

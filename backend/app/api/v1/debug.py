@@ -1,7 +1,7 @@
 import asyncio
 import logging
 import time
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -48,6 +48,8 @@ class DebugRunResponse(DebugResponse):
     user_id: str
     feedback: dict | None = None
     created_at: datetime
+    # Failed or interrupted, with its checkpoint still saved: it can carry on from the failed step.
+    resumable: bool = False
 
 
 # In-process runs (DEBUG_RUNS_IN_WORKER=false), held so they aren't garbage-collected.
@@ -186,6 +188,7 @@ async def list_debug_runs(project_id: str, user: CurrentUser = Depends(get_curre
             .limit(100)
         ))
         ratings = await my_ratings(session, user.id, "debug_run", [r.id for r in runs])
+        resumable = await runner.resumable_ids([r.id for r in runs if r.status in runner.RESUMABLE_STATUSES])
         return [
             DebugRunResponse(
                 run_id=r.id,
@@ -197,9 +200,61 @@ async def list_debug_runs(project_id: str, user: CurrentUser = Depends(get_curre
                 user_id=r.user_id,
                 feedback=ratings.get(r.id),
                 created_at=r.created_at,
+                resumable=r.id in resumable,
             )
             for r in runs
         ]
+
+
+@router.post("/{project_id}/debug-runs/{run_id}/resume", response_model=DebugResponse, status_code=202)
+async def resume_failed_run(
+    project_id: str, run_id: str, request: Request, user: CurrentUser = Depends(get_current_user)
+) -> DebugResponse:
+    """Carry on a failed or interrupted run from its last checkpoint, instead of starting over.
+
+    The evidence already found and the steps already done are kept; the failed step runs again.
+    Follow it with GET .../debug-runs/{run_id}/events.
+    """
+    role = await require_project_access(user_id=user.id, project_id=project_id)
+    await check_rate_limit(f"debug:{user.id}")
+    async with SessionLocal() as session:
+        run = await session.scalar(select(DebugRun).where(DebugRun.id == run_id, DebugRun.project_id == project_id))
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    if run.user_id != user.id and role != "admin":
+        raise HTTPException(status_code=403, detail="Only the run's author or a project admin can resume it")
+    problem = await runner.reopen(_graphs(request.app)[run.mode], run_id)
+    if problem:
+        raise HTTPException(status_code=409, detail=problem)
+    async with SessionLocal() as session:
+        session.add(AuditEvent(project_id=project_id, user_id=user.id, action="debug_run_resumed",
+                               details={"run_id": run_id}))
+        await session.commit()
+    # Notifications and usage stay with the run's author.
+    await _launch(request.app, project_id=project_id, user_id=run.user_id, run_id=run_id,
+                  question=run.sanitized_question, mode=run.mode)
+    return DebugResponse(run_id=run_id, status="running", report=None, mode=run.mode)
+
+
+async def recover_in_process(app) -> int:
+    """Start again the runs a restart cut off, when runs execute in the API process.
+
+    Each carries on from its checkpoint (or starts from its question if it had none yet). Meant
+    for the single-process development setup; with several API processes, use the worker.
+    """
+    if settings.DEBUG_RUNS_IN_WORKER:
+        return 0  # the job queue retries interrupted runs itself
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=settings.CHECKPOINT_RETENTION_HOURS)
+    async with SessionLocal() as session:
+        runs = list(await session.scalars(
+            select(DebugRun).where(DebugRun.status == "running", DebugRun.created_at >= cutoff)
+        ))
+    for run in runs:
+        logger.info("Restarting run %s cut off by a restart", run.id)
+        await runner.get_redis().delete(runner.events_key(run.id))
+        await _launch(app, project_id=run.project_id, user_id=run.user_id, run_id=run.id,
+                      question=run.sanitized_question, mode=run.mode)
+    return len(runs)
 
 
 @router.delete("/{project_id}/debug-runs/{run_id}", status_code=204)

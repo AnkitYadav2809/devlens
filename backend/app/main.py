@@ -14,7 +14,7 @@ from app.api.v1.actions import router as actions_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.chat import router as chat_router
 from app.api.v1.connectors import router as connectors_router
-from app.api.v1.debug import router as debug_router
+from app.api.v1.debug import recover_in_process, router as debug_router
 from app.api.v1.evals import router as evals_router
 from app.api.v1.feedback import router as feedback_router
 from app.api.v1.imports import router as imports_router
@@ -71,6 +71,10 @@ async def lifespan(app: FastAPI):
         app.state.checkpointer = checkpointer
         app.state.debug_graph = build_debug_graph(checkpointer)
         app.state.investigate_graph = build_investigate_graph(checkpointer)
+        try:
+            await recover_in_process(app)
+        except Exception as exc:  # a run left behind must not stop the API from starting
+            logging.getLogger("devlens").warning("Interrupted runs not restarted: %s", type(exc).__name__)
         try:
             async with mcp_endpoint.running():
                 yield

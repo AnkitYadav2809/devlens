@@ -269,6 +269,8 @@ export interface DebugRun extends DebugResult {
   user_id: string;
   feedback?: Feedback;
   created_at: string;
+  /** Failed or interrupted, with its checkpoint saved: it can carry on from the failed step. */
+  resumable?: boolean;
 }
 
 export type Feedback = { rating: 1 | -1; reason: FeedbackReason | null } | null;
@@ -1409,4 +1411,7 @@ export const api = {
   listRuns: (projectId: string) => request<DebugRun[]>("GET", `/projects/${projectId}/debug-runs`),
   deleteRun: (projectId: string, runId: string) =>
     request<void>("DELETE", `/projects/${projectId}/debug-runs/${runId}`),
+  /** Carry on a failed run from its last checkpoint; follow it with debugRunEvents. */
+  resumeRun: (projectId: string, runId: string) =>
+    request<DebugResult>("POST", `/projects/${projectId}/debug-runs/${runId}/resume`),
 };

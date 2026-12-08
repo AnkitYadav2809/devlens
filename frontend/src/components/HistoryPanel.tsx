@@ -1,6 +1,6 @@
-import { Bot, ChevronDown, ChevronRight, History, Trash2 } from "lucide-react";
+import { Bot, ChevronDown, ChevronRight, History, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { api, type DebugRun, type DocumentSummary, type Role } from "../api";
 import { useAuth } from "../auth";
@@ -15,6 +15,7 @@ export default function HistoryPanel({ projectId, role }: { projectId: string; r
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
   const [open, setOpen] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const navigate = useNavigate();
 
   useEffect(() => {
     api.listRuns(projectId).then(setRuns, (e) => setError(e.message));
@@ -26,6 +27,16 @@ export default function HistoryPanel({ projectId, role }: { projectId: string; r
     try {
       await api.deleteRun(projectId, run.run_id);
       setRuns((rs) => rs?.filter((r) => r.run_id !== run.run_id) ?? null);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const resume = async (run: DebugRun) => {
+    try {
+      await api.resumeRun(projectId, run.run_id);
+      // The Debug page follows it from here, like any run in progress.
+      navigate(`../debug?run=${run.run_id}`);
     } catch (err) {
       setError((err as Error).message);
     }
@@ -70,6 +81,15 @@ export default function HistoryPanel({ projectId, role }: { projectId: string; r
                 <Link to={`../debug?run=${run.run_id}`} className="badge accent">
                   {run.status === "running" ? "Watch progress" : "Review"}
                 </Link>
+              )}
+              {run.resumable && (run.user_id === user?.id || role === "admin") && (
+                <button
+                  className="badge accent"
+                  title="Carry on from the step that failed, keeping the evidence already found"
+                  onClick={() => resume(run)}
+                >
+                  <RotateCcw size={11} /> Resume
+                </button>
               )}
               <span className="muted small nowrap">{new Date(run.created_at).toLocaleString()}</span>
               {(run.user_id === user?.id || role === "admin") && (

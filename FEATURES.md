@@ -208,8 +208,9 @@ can be brute-forced from a name list).
 **Knowledge tab:** lists documents (title, type, chunk count, import date) with delete
 (own for members, any for admins; chunks cascade).
 
-**Limits:** upload and confirm share a rate limit of 10/min per user. Max file 1 MB (spaCy's
-1M-character ceiling). Only text formats; no PDFs, images, archives or connectors.
+**Limits:** upload and confirm share a rate limit of 10/min per user. Text files up to 1 MB
+(spaCy's 1M-character ceiling); PDF and Office files (`.pdf .docx .xlsx .pptx`) up to
+`DOCUMENT_MAX_BYTES` (25 MB). No images, archives, scanned PDFs (no OCR) or old `.doc/.xls/.ppt`.
 
 ### 3.4 Debug analysis (Workflow B, LangGraph)
 
@@ -258,13 +259,24 @@ Debug history tab lists the project's last 100 runs for the whole team, with del
    no causes and first attempt → retry retrieval with a wider search (16 chunks);
    after 2 attempts → `insufficient_evidence` (report = null).
 8. `persist_result`: store status + sanitized report; audit event `debug_run`.
-9. On success the run's checkpoints are deleted immediately. If the graph crashes, the run is
-   marked `error` and checkpoints are kept for diagnosis until the hourly sweep
-   (> 24 h). Runs stuck `running` > 24 h become `abandoned`.
+9. On success the run's checkpoints are deleted immediately. If the graph crashes or the model
+   call fails, the run is marked `error` and its checkpoints are kept until the hourly sweep
+   (> 24 h), so it can be resumed from the failed step (see "Resuming a failed run" below).
+   Runs stuck `running` > 24 h become `abandoned`.
+
+**Resuming a failed run:**
+- A run that fails keeps its checkpoints, and its author or an admin can **resume** it
+  (`POST /projects/{id}/debug-runs/{run_id}/resume`, or **Resume** in Debug and Debug history).
+  A run cut off partway carries on from where it stopped; a run whose model call failed (a
+  timeout or unusable output) carries on from the state saved just before that call. Either
+  way the evidence and earlier steps are kept and only the failed step runs again.
+- With `DEBUG_RUNS_IN_WORKER=false` (runs in the API process), runs a restart cut off are
+  started again when the API comes back.
 
 **Insufficient-evidence behaviour:** the UI shows "Not enough evidence in this project's
 knowledge to answer." These runs feed "knowledge gaps" on Overview and in digests.
-Other states: "The model failed or timed out. Try again, or use a smaller model.",
+Other states: "The model failed or timed out. Try again, or use a smaller model." (with
+**Resume from where it stopped** while its checkpoint is kept),
 "This run was interrupted before it finished.", "Still running…".
 
 **Report UI:** status line ("Evidence-backed findings" for `supported`); summary; "Likely
@@ -531,7 +543,7 @@ to SMTP email (if configured) and the Ollama endpoint.
 **What is stored (all sanitized):** documents and chunks with embeddings; pending previews (24 h);
 chat questions/answers with citations; debug questions and reports; incidents and events;
 digests; eval questions/results; feedback; usage metadata; audit metadata; name hashes;
-debug checkpoints (deleted on completion, or ≤ 24 h after a crash).
+debug checkpoints (deleted on completion, or ≤ 24 h after a crash or model failure).
 
 **Defense in depth:** invariant checks refuse to embed or run the graph if a secret pattern
 survives; retrieval filters by project in SQL (not post-filtering); every cross-object lookup
@@ -622,7 +634,7 @@ Set in `backend/.env` (pydantic-settings). Frontend: `DEVLENS_API_URL` for the V
 | `COOKIE_SECURE` | `false` | Set `true` behind HTTPS. |
 | `IMPORT_MAX_BYTES` | `1000000` (max 1,000,000) | Upload size limit. |
 | `IMPORT_PREVIEW_TTL_HOURS` | `24` | Unconfirmed preview lifetime. |
-| `CHECKPOINT_RETENTION_HOURS` | `24` | Crash checkpoints kept / runs marked abandoned after this. |
+| `CHECKPOINT_RETENTION_HOURS` | `24` | How long a failed run stays resumable (its checkpoints are kept); stuck runs are marked abandoned after this. |
 | `FRONTEND_URL` | `http://localhost:5173` | Base for links in emails. |
 | `PASSWORD_RESET_TTL_MINUTES` | `30` | Reset link lifetime. |
 | `INVITE_TTL_DAYS` | `7` | Invite link lifetime. |
@@ -701,7 +713,8 @@ All under `/api/v1` (plus `GET /health`). Auth = Bearer access token unless mark
 | Method | Path | Purpose | Role |
 |---|---|---|---|
 | POST | `/projects/{id}/debug` | Run analysis `{question}` → `{run_id, status, report}` | viewer, 10/min |
-| GET | `/projects/{id}/debug-runs` | Last 100 runs with my rating | viewer |
+| GET | `/projects/{id}/debug-runs` | Last 100 runs with my rating and whether each can be resumed (`resumable`) | viewer |
+| POST | `/projects/{id}/debug-runs/{run_id}/resume` | Carry on a failed run from its checkpoint (author or admin); 409 if nothing is saved | viewer, 10/min |
 | DELETE | `/projects/{id}/debug-runs/{run_id}` | Delete run + checkpoints (author or admin) | viewer |
 
 ### Chat
@@ -822,8 +835,8 @@ model). A postmortem's knowledge document can't be deleted from Knowledge (409);
   the wait, so `EVIDENCE_TOKEN_BUDGET` caps it.
 - **The worker must be running** for timelines, digests, evaluations, syncs and emails; the UI
   shows a banner when it isn't.
-- **Interrupted debug runs** keep checkpoints but nothing resumes them. Checkpoints aren't
-  encrypted.
+- **Checkpoints aren't encrypted.** A failed run's checkpoints (redacted data only) are kept up
+  to 24 h so it can be resumed.
 - **Chat answers are not claim-verified** (only cited).
 - **PII coverage:** non-participant, non-mentioned names rely on English spaCy NER; other PII
   types are limited to the listed entities and regexes (e.g. US SSN only). Hence the manual
@@ -831,11 +844,12 @@ model). A postmortem's knowledge document can't be deleted from Knowledge (409);
   feature was added (older imports must be re-imported). Name hashes are keyed from
   `JWT_SECRET`, so rotating that secret stops existing hashes from matching (and signs everyone
   out).
-- **Import formats:** text only (`.txt .md .log .json`), ≤ 1 MB, UTF-8; JSON must be a message
-  list or `{messages: [...]}`. No PDF/DOCX (from uploads or Drive).
+- **Import formats:** text (`.txt .md .log .json`, ≤ 1 MB, UTF-8; JSON must be a message list or
+  `{messages: [...]}`) and PDF/Office (`.pdf .docx .xlsx .pptx`, ≤ 25 MB). No OCR, so scanned
+  PDFs have no text; password-protected PDFs and old `.doc/.xls/.ppt` aren't read.
 - **Connectors:** Jira Cloud only (not Server/Data Center); Slack's sign-in needs an https
   redirect URL (a tunnel when testing locally) and the free Slack plan only exposes 90 days of history; Drive reads Google
-  Docs/Sheets/Slides and text files, not PDFs or Office files; synced content has no review step.
+  Docs/Sheets/Slides, PDFs, Office files and text files (not scanned PDFs); synced content has no review step.
 - **Retrieval:** vector search plus exact matches for identifiers in the question (no
   reranking); chat uses 5 passages; incidents read at most 120 chunks.
 - **Small-model quality:** on a 3B model, timeline events are sometimes mislabelled (genuine
@@ -851,8 +865,7 @@ model). A postmortem's knowledge document can't be deleted from Knowledge (409);
 
 ## 9. Roadmap
 
-Planned: Google/Microsoft sign-in; creating issues from answers; resuming
-interrupted runs from checkpoints; encrypted checkpoints (LangGraph `EncryptedSerializer`);
+Planned: Google/Microsoft sign-in; encrypted checkpoints (LangGraph `EncryptedSerializer`);
 PII fixtures and evaluation metrics; Workflow A (import) as a LangGraph graph if it needs
 retries, large files or durable approval pauses.
 
@@ -948,5 +961,4 @@ New endpoints: `POST /projects/{id}/oauth/{provider}/start` (admin);
 
 ### Still planned
 Google/Microsoft sign-in to DevLens itself;
-Jira Server/Data Center; OCR for scanned PDFs; resuming interrupted debug runs;
-encrypted checkpoints.
+Jira Server/Data Center; OCR for scanned PDFs; encrypted checkpoints.
