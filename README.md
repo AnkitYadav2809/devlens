@@ -687,7 +687,7 @@ Other clients take the same URL and header in their JSON config. The Vite dev se
 ### Checkpoints and retention
 
 Each run's id is its LangGraph thread id. Checkpoints hold the sanitized question, evidence and
-model output, so:
+model output. They are encrypted at rest (AES-256-GCM, `CHECKPOINT_SECRET_KEY` or a key derived from `JWT_SECRET`), including the plain text values LangGraph would otherwise store as readable JSON, and:
 
 - a run's checkpoints are deleted as soon as it finishes;
 - deleting a run (`DELETE /projects/{id}/debug-runs/{run_id}`) deletes its checkpoints;
@@ -768,7 +768,6 @@ LangGraph's checkpoint tables are created by the checkpointer itself, not by Ale
 ## Still to build
 
 - **Phase 3b:** Google/Microsoft sign-in to DevLens itself; Jira Server/Data Center; OCR for scanned PDFs.
-- **Encrypted checkpoints** (LangGraph's `EncryptedSerializer`) as defense in depth.
 - **PII fixtures and evaluation metrics:** names of people who are neither senders nor
   @mentioned still depend on the NER model, which is why the import preview asks the user to
   review before confirming. Pseudonyms are per import. Name hashes exist only for chats

@@ -123,6 +123,9 @@ class Settings(BaseSettings):
     # Connectors. Tokens are encrypted with this key; when empty it's derived from JWT_SECRET,
     # so rotating JWT_SECRET then means re-entering every connector's token.
     CONNECTOR_SECRET_KEY: str = ""
+    # Debug run checkpoints are encrypted with this key; when empty it's derived from JWT_SECRET.
+    # Changing it only means runs saved before the change can't be resumed.
+    CHECKPOINT_SECRET_KEY: str = ""
     # Connectors with auto-sync on are synced this often.
     CONNECTOR_SYNC_MINUTES: int = Field(default=60, ge=15)
     # How far back the first Slack sync reads.

@@ -391,6 +391,11 @@ and are retried if the worker stops mid-job.
   record exception types, never messages or content.
 - **Outbound**: Ollama, SMTP, and the connected providers' APIs, using tokens the admin
   granted.
+- **At rest**: connector tokens are Fernet-encrypted. Debug run checkpoints are
+  encrypted at rest (AES-256-GCM, `CHECKPOINT_SECRET_KEY` or a key derived from `JWT_SECRET`), including the plain text values LangGraph would otherwise store as readable JSON
+  ([ai/checkpointing.py](../backend/app/ai/checkpointing.py)). Both hold only what's needed:
+  checkpoints are already redacted and short-lived, so this is defense in depth for dumps and
+  backups.
 
 ## 12. Observability
 
@@ -445,7 +450,6 @@ The recommended free host is Oracle Cloud's Always Free Ampere A1 (4 ARM cores, 
 - **Name detection** depends on English NER, so non-English names can be missed. That's why
   imports have a review step. Name hashes are brute-forceable for short names.
 - **Pseudonyms are per import**, so `<PERSON_1>` in two documents may be different people.
-- **Checkpoints aren't encrypted**, though they hold only redacted data and are short-lived.
 - **CI failure logs are tails, not whole logs.** Only the failed step's last 150 lines are kept,
   for the 10 most recent failed runs per sync. An error whose cause printed earlier in the job
   may be cut off, and logs GitHub has expired (410) are skipped.

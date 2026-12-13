@@ -58,7 +58,7 @@ def _warm_up() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    for name in ("NAME_HASH_KEY", "CONNECTOR_SECRET_KEY"):
+    for name in ("NAME_HASH_KEY", "CONNECTOR_SECRET_KEY", "CHECKPOINT_SECRET_KEY"):
         if not getattr(settings, name):
             # Derived from JWT_SECRET instead: rotating that would then silently break redaction
             # of known names, or every connector's stored token.

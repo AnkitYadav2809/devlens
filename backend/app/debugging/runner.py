@@ -25,6 +25,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from redis.exceptions import RedisError
 from sqlalchemy import select, text, update
 
+from app.ai.checkpointing import CheckpointUnreadable
 from app.ai.usage import usage_scope
 from app.core.rate_limit import get_redis
 from app.db.models import DebugRun
@@ -138,14 +139,18 @@ async def resume_point(graph, run_id: str):
       every intermediate state, newest first in the history.
     """
     config = {"configurable": {"thread_id": run_id}}
-    snapshot = await graph.aget_state(config)
-    if snapshot.next:
-        return config, snapshot
-    if (snapshot.values or {}).get("status") != "error":
-        return None
-    async for earlier in graph.aget_state_history(config):
-        if earlier.next and (earlier.values or {}).get("error") != "model_error":
-            return earlier.config, earlier
+    try:
+        snapshot = await graph.aget_state(config)
+        if snapshot.next:
+            return config, snapshot
+        if (snapshot.values or {}).get("status") != "error":
+            return None
+        async for earlier in graph.aget_state_history(config):
+            if earlier.next and (earlier.values or {}).get("error") != "model_error":
+                return earlier.config, earlier
+    except CheckpointUnreadable:
+        # Saved with a key that has since changed: nothing usable to resume from.
+        logger.warning("Run %s has checkpoints from an earlier key; it can't be resumed", run_id)
     return None
 
 
@@ -159,8 +164,13 @@ async def run_graph(
     status "awaiting_approval" and keeps its checkpoint.
     """
     config = thread = {"configurable": {"thread_id": run_id}}
-    snapshot = await graph.aget_state(thread)
     point = None if resume is not None else await resume_point(graph, run_id)
+    try:
+        snapshot = await graph.aget_state(thread)
+    except CheckpointUnreadable:
+        # Leftovers saved with an earlier key: unreadable, so start clean without them.
+        await checkpointer.adelete_thread(run_id)
+        snapshot = None
     if resume is not None:
         from langgraph.types import Command
 
@@ -174,7 +184,7 @@ async def run_graph(
         start = {"project_id": project_id, "user_id": user_id, "run_id": run_id, "question": question, "evidence": []}
         start |= ({"found": [], "steps": [], "decisions": 0, "propose_issue": propose_issue} if mode == "investigate"
                   else {"retrieval_attempts": 0})
-    final: dict = dict(snapshot.values or {})
+    final: dict = dict(snapshot.values or {}) if snapshot else {}
     try:
         with usage_scope(project_id=project_id, user_id=user_id, ref_id=run_id):
             async for stream_mode, chunk in graph.astream(start, config=config, stream_mode=["custom", "values"]):

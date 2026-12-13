@@ -558,7 +558,10 @@ return 503 rather than disabling brute-force protection.
 **Caveats:** PII detection of names that are neither senders nor @mentions depends on the NER
 model (English spaCy) and can miss non-English names, hence the human review step. Name hashes
 are brute-forceable for short names. Pseudonyms (`<PERSON_n>`) are per import, so `<PERSON_1>`
-in two documents may be different people. Checkpoints are not encrypted.
+in two documents may be different people.
+
+**Checkpoints** are encrypted at rest (AES-256-GCM, `CHECKPOINT_SECRET_KEY` or a key derived from `JWT_SECRET`), including the plain text values LangGraph would otherwise store as readable JSON. Changing the key only means runs saved
+before the change can't be resumed; checkpoints from before encryption are still read.
 
 ---
 
@@ -634,6 +637,7 @@ Set in `backend/.env` (pydantic-settings). Frontend: `DEVLENS_API_URL` for the V
 | `COOKIE_SECURE` | `false` | Set `true` behind HTTPS. |
 | `IMPORT_MAX_BYTES` | `1000000` (max 1,000,000) | Upload size limit. |
 | `IMPORT_PREVIEW_TTL_HOURS` | `24` | Unconfirmed preview lifetime. |
+| `CHECKPOINT_SECRET_KEY` | (empty) | Encrypts debug run checkpoints; empty derives a key from `JWT_SECRET`. Changing it only stops older runs being resumed. |
 | `CHECKPOINT_RETENTION_HOURS` | `24` | How long a failed run stays resumable (its checkpoints are kept); stuck runs are marked abandoned after this. |
 | `FRONTEND_URL` | `http://localhost:5173` | Base for links in emails. |
 | `PASSWORD_RESET_TTL_MINUTES` | `30` | Reset link lifetime. |
@@ -835,8 +839,6 @@ model). A postmortem's knowledge document can't be deleted from Knowledge (409);
   the wait, so `EVIDENCE_TOKEN_BUDGET` caps it.
 - **The worker must be running** for timelines, digests, evaluations, syncs and emails; the UI
   shows a banner when it isn't.
-- **Checkpoints aren't encrypted.** A failed run's checkpoints (redacted data only) are kept up
-  to 24 h so it can be resumed.
 - **Chat answers are not claim-verified** (only cited).
 - **PII coverage:** non-participant, non-mentioned names rely on English spaCy NER; other PII
   types are limited to the listed entities and regexes (e.g. US SSN only). Hence the manual
@@ -865,7 +867,7 @@ model). A postmortem's knowledge document can't be deleted from Knowledge (409);
 
 ## 9. Roadmap
 
-Planned: Google/Microsoft sign-in; encrypted checkpoints (LangGraph `EncryptedSerializer`);
+Planned: Google/Microsoft sign-in;
 PII fixtures and evaluation metrics; Workflow A (import) as a LangGraph graph if it needs
 retries, large files or durable approval pauses.
 
@@ -961,4 +963,4 @@ New endpoints: `POST /projects/{id}/oauth/{provider}/start` (admin);
 
 ### Still planned
 Google/Microsoft sign-in to DevLens itself;
-Jira Server/Data Center; OCR for scanned PDFs; encrypted checkpoints.
+Jira Server/Data Center; OCR for scanned PDFs.
